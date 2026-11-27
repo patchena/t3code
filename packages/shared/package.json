@@ -279,6 +279,10 @@
       "types": "./src/path.ts",
       "import": "./src/path.ts"
     },
+    "./worktreesDirectory": {
+      "types": "./src/worktreesDirectory.ts",
+      "import": "./src/worktreesDirectory.ts"
+    },
     "./keybindings": {
       "types": "./src/keybindings.ts",
       "import": "./src/keybindings.ts"

@@ -17,7 +17,7 @@ import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import { makeManagedWorktreePaths } from "../vcs/managedWorktreePaths.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
@@ -66,7 +66,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
   const path = yield* Path.Path;
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const projects = yield* ProjectService.ProjectService;
-  const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+  const managedWorktreePaths = yield* makeManagedWorktreePaths;
   const serverConfig = yield* ServerConfig.ServerConfig;
 
   // Storage cleanup prunes idle No project folders, which have no branch to restore from.
@@ -234,12 +234,20 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
-    if ((exists && !leftover) || !(yield* isManagedWorktreePath(worktreePath))) return;
+    if (exists && !leftover) return;
     const project = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
-    if (project === undefined) return;
+    if (
+      project === undefined ||
+      !(yield* managedWorktreePaths.isManagedWorktreePath({
+        worktreePath,
+        projectRoot: project.workspaceRoot,
+      }))
+    ) {
+      return;
+    }
     yield* Effect.logWarning("recreating missing worktree", {
       threadId: thread.id,
       worktreePath,

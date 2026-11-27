@@ -4,8 +4,9 @@ import type {
   WorktreeCleanupRules,
 } from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
+import { parseRelativeWorktreesDirectory } from "@t3tools/shared/worktreesDirectory";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -51,6 +52,15 @@ import {
 } from "./useScopedSettings";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 
+// Home, root, UNC, and drive-absolute values; anything else, including C:folder, is relative.
+const NON_RELATIVE_WORKTREES_DIRECTORY = /^(?:$|~(?:$|[\\/])|[\\/]|[A-Za-z]:[\\/])/;
+const PROJECT_WORKTREES_DIRECTORY = ".worktrees";
+
+type WorktreeLocationMode = "default" | "project" | "custom";
+
+const worktreeLocationMode = (value: string): WorktreeLocationMode =>
+  value === "" ? "default" : NON_RELATIVE_WORKTREES_DIRECTORY.test(value) ? "custom" : "project";
+
 export function WorktreesDirectoryRow() {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -60,6 +70,12 @@ export function WorktreesDirectoryRow() {
   const mixed = useScopedSettingsMixed(["worktreesDirectory"]);
   const edited = useRef(false);
   const draft = useRef("");
+  const [error, setError] = useState<{ readonly inputKey: string; readonly message: string }>();
+  const [pendingMode, setPendingMode] = useState<{
+    readonly inputKey: string;
+    readonly mode: WorktreeLocationMode;
+  }>();
+  const errorId = useId();
   if (
     connectedEnvironments.some(
       (environment) =>
@@ -68,46 +84,147 @@ export function WorktreesDirectoryRow() {
   )
     return null;
   const scopeKey = targets.map((target) => target.environmentId).join(",");
+  const inputKey = `${scopeKey}:${mixed}:${settings.worktreesDirectory}`;
+  const errorMessage = error?.inputKey === inputKey ? error.message : undefined;
+  const savedMode = mixed ? null : worktreeLocationMode(settings.worktreesDirectory);
+  const mode = pendingMode?.inputKey === inputKey ? pendingMode.mode : savedMode;
+  const save = (value: string) => {
+    // Writes reach only connected servers, so offline ones never receive the value.
+    const unsupported = NON_RELATIVE_WORKTREES_DIRECTORY.test(value)
+      ? []
+      : connectedEnvironments.filter(
+          (environment) =>
+            environment.serverConfig?.environment.capabilities.repositoryWorktreesDirectory !==
+            true,
+        );
+    if (unsupported.length > 0) {
+      setError({
+        inputKey,
+        message: gt(
+          "Update T3 Code on {environments} to use a folder inside the project, or choose an absolute folder such as ~/worktrees.",
+          { environments: unsupported.map((environment) => environment.label).join(", ") },
+        ),
+      });
+      return;
+    }
+    if (
+      !NON_RELATIVE_WORKTREES_DIRECTORY.test(value) &&
+      parseRelativeWorktreesDirectory(value) === null
+    ) {
+      setError({
+        inputKey,
+        message: gt(
+          "Choose a plain folder inside the project, such as .worktrees, without .. or .git.",
+        ),
+      });
+      return;
+    }
+    setError(undefined);
+    updateSettings({ worktreesDirectory: value }, { onFailed: () => setPendingMode(undefined) });
+  };
+  const selectMode = (next: WorktreeLocationMode) => {
+    setError(undefined);
+    setPendingMode(next === "default" ? undefined : { inputKey, mode: next });
+    if (next === "default") updateSettings({ worktreesDirectory: "" });
+    else if (next === "project" && savedMode !== "project") save(PROJECT_WORKTREES_DIRECTORY);
+  };
+  const modeLabel = (value: WorktreeLocationMode) =>
+    value === "default"
+      ? gt("T3 home folder")
+      : value === "project"
+        ? gt("Inside the project")
+        : gt("Custom folder");
 
   return (
     <SettingsRow
       {...setting("storage-worktrees-location")}
       description={gt(
-        "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.",
+        "Where new worktrees are created. Inside the project uses a folder in each repository's main checkout, such as .worktrees, and hides it from Git. Custom folder takes an absolute path on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are.",
       )}
+      status={
+        errorMessage ? (
+          <span id={errorId} role="alert" className="text-destructive">
+            {errorMessage}
+          </span>
+        ) : undefined
+      }
       serverScoped
       settingKeys={["worktreesDirectory"]}
       resetAction={
         mixed || settings.worktreesDirectory !== "" ? (
           <SettingResetButton
             ariaLabel={gt("Reset worktree location to default")}
-            onClick={() => updateSettings({ worktreesDirectory: "" })}
+            onClick={() => {
+              setPendingMode(undefined);
+              updateSettings({ worktreesDirectory: "" });
+            }}
           />
         ) : null
       }
       control={
-        <Input
-          key={`${scopeKey}:${mixed}:${settings.worktreesDirectory}`}
-          aria-label={gt("Worktree location")}
-          autoCapitalize="none"
-          spellCheck={false}
-          placeholder={mixed ? gt("Mixed") : gt("Default")}
-          defaultValue={mixed ? "" : settings.worktreesDirectory}
-          onFocus={(event) => {
-            draft.current = event.target.value;
-          }}
-          onChange={(event) => {
-            edited.current = true;
-            draft.current = resolvePastedPath(draft.current, event.target.value);
-            event.target.value = draft.current;
-          }}
-          onBlur={(event) => {
-            const value = event.target.value.trim();
-            if (edited.current && (mixed || value !== settings.worktreesDirectory))
-              updateSettings({ worktreesDirectory: value });
-            edited.current = false;
-          }}
-        />
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+          <Select
+            value={mode}
+            onValueChange={(next) => {
+              if (next === "default" || next === "project" || next === "custom") selectMode(next);
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={gt("Worktree location mode")}>
+              <SelectValue>{mode === null ? gt("Mixed") : modeLabel(mode)}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value="default">
+                <T>T3 home folder</T>
+              </SelectItem>
+              <SelectItem value="project">
+                <T>Inside the project</T>
+              </SelectItem>
+              <SelectItem value="custom">
+                <T>Custom folder</T>
+              </SelectItem>
+            </SelectPopup>
+          </Select>
+          {mode === "default" ? null : (
+            <Input
+              key={`${inputKey}:${mode}`}
+              aria-label={gt("Worktree location")}
+              aria-invalid={errorMessage ? true : undefined}
+              aria-describedby={errorMessage ? errorId : undefined}
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder={
+                mode === null
+                  ? gt("Mixed")
+                  : mode === "project"
+                    ? PROJECT_WORKTREES_DIRECTORY
+                    : "~/worktrees"
+              }
+              defaultValue={
+                mode === null
+                  ? ""
+                  : mode === savedMode
+                    ? settings.worktreesDirectory
+                    : mode === "project"
+                      ? PROJECT_WORKTREES_DIRECTORY
+                      : ""
+              }
+              onFocus={(event) => {
+                draft.current = event.target.value;
+              }}
+              onChange={(event) => {
+                edited.current = true;
+                draft.current = resolvePastedPath(draft.current, event.target.value);
+                event.target.value = draft.current;
+                setError(undefined);
+              }}
+              onBlur={(event) => {
+                const value = event.target.value.trim();
+                if (edited.current && (mixed || value !== settings.worktreesDirectory)) save(value);
+                edited.current = false;
+              }}
+            />
+          )}
+        </div>
       }
     />
   );

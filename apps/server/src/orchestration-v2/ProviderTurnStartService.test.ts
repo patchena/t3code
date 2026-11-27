@@ -102,11 +102,14 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
-const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
+const layerWorktreeLocation = (
+  worktreesDir = managedWorktreesDir,
+  settings?: Parameters<typeof ServerSettings.layerTest>[0],
+) =>
   Layer.mergeAll(
     Path.layer,
     Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as ServerConfig.ServerConfig["Service"]),
-    ServerSettings.layerTest(),
+    ServerSettings.layerTest(settings),
   );
 
 function startWithMissingWorktree(
@@ -199,6 +202,7 @@ function startWithMissingWorktree(
         } as never),
         layerWorktreeLocation(),
         layerNoTaskFolders,
+        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
         Layer.mock(GitWorkflow.GitWorkflowService)({
           pruneWorktrees,
           createWorktree,
@@ -321,6 +325,7 @@ const layerRestoreLeaseTest = layerThreadWorktreeRestore.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerNoTaskFolders,
+      Layer.mock(GitVcsDriver.GitVcsDriver)({}),
       Layer.succeed(FileSystem.FileSystem, {
         exists: restoreLeaseExists,
         realPath: (target: string) => Effect.succeed(normalize(target)),
@@ -396,6 +401,7 @@ effectIt.effect("restores into a leftover worktree folder that cannot itself be 
         Layer.provide(
           Layer.mergeAll(
             layerNoTaskFolders,
+            Layer.mock(GitVcsDriver.GitVcsDriver)({}),
             Layer.succeed(FileSystem.FileSystem, {
               exists: (target: string) => Effect.succeed(!target.endsWith("/.git")),
               readDirectory: () => Effect.succeed(["node_modules"]),
@@ -445,6 +451,7 @@ it.each([
         Layer.provide(
           Layer.mergeAll(
             layerNoTaskFolders,
+            Layer.mock(GitVcsDriver.GitVcsDriver)({}),
             Layer.succeed(FileSystem.FileSystem, {
               exists: () => Effect.succeed(false),
               realPath: (target: string) => Effect.succeed(target),
@@ -485,6 +492,8 @@ function makeLocalCommandHarness(input: {
   readonly worktreesDir?: string;
   readonly workspaceRoot?: string;
   readonly gitWorkflow?: GitWorkflow.GitWorkflowService["Service"];
+  readonly gitDriver?: GitVcsDriver.GitVcsDriver["Service"];
+  readonly worktreeSettings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly fileSystem?: FileSystem.FileSystem;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly recreatedBeforeDispatch?: boolean;
@@ -1387,7 +1396,10 @@ function makeLocalCommandHarness(input: {
               };
             }),
         }),
-        layerWorktreeLocation(input.worktreesDir),
+        layerWorktreeLocation(input.worktreesDir, input.worktreeSettings),
+        input.gitDriver === undefined
+          ? Layer.mock(GitVcsDriver.GitVcsDriver)({})
+          : Layer.succeed(GitVcsDriver.GitVcsDriver, input.gitDriver),
         layerNoTaskFolders,
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
@@ -2210,6 +2222,74 @@ effectIt.effect("runs setup for a worktree a send recreated before dispatch", ()
     expect(runSetup).toHaveBeenCalledWith(expect.objectContaining({ worktreePath }));
     expect(harness.open).toHaveBeenCalledTimes(1);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+effectIt.effect(
+  "recreates a cleaned in-project worktree after a settings reset, only in its own project",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const gitWorkflow = yield* GitWorkflow.GitWorkflowService;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const root = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-recreate-relative-" }),
+      );
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        driver
+          .execute({ operation: "test.relativeWorktreeRecovery", cwd, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const initRepository = (repository: string) =>
+        Effect.gen(function* () {
+          yield* fileSystem.makeDirectory(repository);
+          yield* git(repository, ["init", "-b", "main"]);
+          yield* git(repository, ["config", "user.name", "Test"]);
+          yield* git(repository, ["config", "user.email", "test@example.com"]);
+          yield* git(repository, ["commit", "--allow-empty", "-m", "base"]);
+        });
+      const main = path.join(root, "project");
+      const other = path.join(root, "other");
+      yield* initRepository(main);
+      yield* initRepository(other);
+      // A project in a subfolder still keeps its worktrees at the main checkout.
+      const workspaceRoot = path.join(main, "packages", "app");
+      yield* fileSystem.makeDirectory(workspaceRoot, { recursive: true });
+      const { worktree } = yield* driver.createWorktree(
+        { cwd: workspaceRoot, refName: "main", newRefName: "feature/restore", path: null },
+        { worktreesDirectory: ".claude/worktrees" },
+      );
+      expect(path.dirname(worktree.path)).toBe(path.join(main, ".claude", "worktrees"));
+      yield* fileSystem.writeFileString(path.join(worktree.path, "thread.txt"), "thread work");
+      yield* git(worktree.path, ["add", "."]);
+      yield* git(worktree.path, ["commit", "-m", "thread tip"]);
+      const threadTip = yield* git(worktree.path, ["rev-parse", "HEAD"]);
+      // Cleanup removed the folder and Git's record of it; only the thread remembers the path.
+      yield* fileSystem.remove(worktree.path, { recursive: true });
+      yield* git(main, ["worktree", "prune"]);
+      const foreignPath = path.join(other, ".claude", "worktrees", path.basename(worktree.path));
+
+      for (const worktreePath of [foreignPath, worktree.path]) {
+        const harness = makeLocalCommandHarness({
+          text: "Continue",
+          workspaceRoot,
+          worktreePath,
+          worktreesDir: path.join(root, "worktrees"),
+          worktreeSettings: {
+            worktreesDirectory: "",
+            previousWorktreesDirectories: [".claude/worktrees"],
+          },
+          fileSystem,
+          gitWorkflow,
+          gitDriver: driver,
+          failReadsAfterRunning: true,
+        });
+        yield* harness.start;
+        expect(harness.open).toHaveBeenCalledOnce();
+      }
+      expect(yield* fileSystem.exists(foreignPath)).toBe(false);
+      expect(yield* git(worktree.path, ["branch", "--show-current"])).toBe("feature/restore");
+      expect(yield* git(worktree.path, ["rev-parse", "HEAD"])).toBe(threadTip);
+    }).pipe(Effect.scoped, Effect.provide(layerRealGit)),
 );
 
 effectIt.effect(

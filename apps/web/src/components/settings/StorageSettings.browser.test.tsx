@@ -9,7 +9,12 @@ import "~/index.css";
 
 const state = vi.hoisted(() => ({
   settings: {} as typeof DEFAULT_SERVER_SETTINGS,
-  targets: [] as Array<{ environmentId: string; settings: typeof DEFAULT_SERVER_SETTINGS }>,
+  targets: [] as Array<{
+    environmentId: string;
+    settings: typeof DEFAULT_SERVER_SETTINGS;
+    capabilities?: Record<string, boolean>;
+  }>,
+  offlineEnvironmentIds: [] as string[],
   run: vi.fn(),
   update: vi.fn(),
   report: null as StorageCleanupReport | null,
@@ -39,24 +44,33 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
   useSettingsScope: (() => {
-    const environments = state.targets.map(({ environmentId, settings }) => ({
-      environmentId,
-      label: environmentId,
-      serverConfig: {
-        settings,
-        environment: {
-          capabilities: {
-            storageCleanup: true,
-            storageCleanupRun: true,
-            settledWorktreeCleanup: true,
+    const connectedEnvironments = state.targets.map(
+      ({ environmentId, settings, capabilities }) => ({
+        environmentId,
+        label: environmentId,
+        serverConfig: {
+          settings,
+          environment: {
+            capabilities: {
+              storageCleanup: true,
+              storageCleanupRun: true,
+              settledWorktreeCleanup: true,
+              worktreesDirectory: true,
+              ...capabilities,
+            },
           },
         },
-      },
+      }),
+    );
+    const offline = state.offlineEnvironmentIds.map((environmentId) => ({
+      environmentId,
+      label: environmentId,
+      serverConfig: null,
     }));
     return {
       scope: { kind: "all" },
-      environments,
-      connectedEnvironments: environments,
+      environments: [...connectedEnvironments, ...offline],
+      connectedEnvironments,
       targets: state.targets,
       target: null,
     };
@@ -94,7 +108,7 @@ vi.mock(import("../ui/toast"), async (original) => {
   return { ...actual, toastManager: { ...actual.toastManager, add: vi.fn() } };
 });
 
-import { StorageCleanupSections } from "./StorageSettings";
+import { StorageCleanupSections, WorktreesDirectoryRow } from "./StorageSettings";
 
 function setup() {
   state.settings = {
@@ -115,9 +129,19 @@ function setup() {
     environmentId,
     settings: state.settings,
   }));
+  state.offlineEnvironmentIds = [];
   state.report = null;
   state.run.mockReset();
   state.update.mockReset();
+}
+
+function setRepositoryLocationSupport(...support: ReadonlyArray<boolean | undefined>) {
+  state.targets = support.map((repositoryWorktreesDirectory, index) => ({
+    environmentId: `env-${index}`,
+    settings: state.settings,
+    capabilities:
+      repositoryWorktreesDirectory === undefined ? {} : { repositoryWorktreesDirectory },
+  }));
 }
 
 function setRetentionValues(
@@ -358,4 +382,121 @@ it("settles mixed retention statuses independently across selected machines", as
   await screen.rerender(panel());
   await advance(300);
   await expect.element(screen.getByTestId("logs-retention-status")).not.toBeInTheDocument();
+});
+
+const locationRow = () => (
+  <RegistryProvider>
+    <WorktreesDirectoryRow />
+  </RegistryProvider>
+);
+
+async function enterLocation(screen: Screen, value: string) {
+  const input = screen.getByRole("textbox", { name: "Worktree location" });
+  await userEvent.fill(input, value);
+  await userEvent.tab();
+}
+
+it("refuses relative worktree locations unless every connected server supports them", async () => {
+  setup();
+  state.settings = { ...state.settings, worktreesDirectory: "/srv/worktrees" };
+  setRepositoryLocationSupport(undefined, true);
+  await using screen = await render(locationRow());
+  const input = screen.getByRole("textbox", { name: "Worktree location" });
+
+  for (const relative of [".claude/worktrees", "C:worktrees", "~worktrees"]) {
+    await enterLocation(screen, relative);
+    await expect.element(screen.getByRole("alert")).toMatchTextContent(/on env-0 to use/);
+    await expect.element(input).toHaveValue(relative);
+    await expect.element(input).toHaveAttribute("aria-invalid", "true");
+  }
+  expect(state.update).not.toHaveBeenCalled();
+
+  for (const absolute of [
+    "~/worktrees",
+    "~",
+    "/tmp/worktrees",
+    "D:\\worktrees",
+    "\\\\host\\wt",
+    "",
+  ]) {
+    state.update.mockReset();
+    await enterLocation(screen, absolute);
+    expect(state.update).toHaveBeenCalledExactlyOnceWith(
+      { worktreesDirectory: absolute },
+      expect.anything(),
+    );
+    await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+    await expect.element(input).not.toHaveAttribute("aria-invalid");
+  }
+
+  state.update.mockReset();
+  await enterLocation(screen, "'/tmp/my worktrees'");
+  await expect.element(input).toHaveValue("/tmp/my worktrees");
+  expect(state.update).toHaveBeenCalledExactlyOnceWith(
+    { worktreesDirectory: "/tmp/my worktrees" },
+    expect.anything(),
+  );
+});
+
+it("saves relative worktree locations when every connected server supports them", async () => {
+  setup();
+  setRepositoryLocationSupport(false);
+  await using screen = await render(locationRow());
+
+  await expect
+    .element(screen.getByRole("textbox", { name: "Worktree location" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("combobox", { name: "Worktree location mode" }));
+  await userEvent.click(screen.getByRole("option", { name: "Inside the project" }));
+  await expect.element(screen.getByRole("alert")).toMatchTextContent(/on env-0 to use/);
+  await expect
+    .element(screen.getByRole("textbox", { name: "Worktree location" }))
+    .toHaveValue(".worktrees");
+  expect(state.update).not.toHaveBeenCalled();
+
+  setRepositoryLocationSupport(true, true);
+  state.offlineEnvironmentIds = ["env-offline"];
+  await screen.rerender(locationRow());
+  await userEvent.click(screen.getByRole("combobox", { name: "Worktree location mode" }));
+  await userEvent.click(screen.getByRole("option", { name: "Inside the project" }));
+  expect(state.update).toHaveBeenCalledExactlyOnceWith(
+    { worktreesDirectory: ".worktrees" },
+    expect.anything(),
+  );
+  await enterLocation(screen, ".claude/worktrees");
+  expect(state.update).toHaveBeenLastCalledWith(
+    { worktreesDirectory: ".claude/worktrees" },
+    expect.anything(),
+  );
+
+  state.update.mockReset();
+  for (const invalid of ["../escape", ".git/worktrees", "a/../b"]) {
+    await enterLocation(screen, invalid);
+    await expect.element(screen.getByRole("alert")).toMatchTextContent(/plain folder inside/);
+  }
+  expect(state.update).not.toHaveBeenCalled();
+});
+
+it("selects the project folder and opens an empty custom folder without saving it", async () => {
+  setup();
+  setRepositoryLocationSupport(true);
+  await using screen = await render(locationRow());
+
+  await userEvent.click(screen.getByRole("combobox", { name: "Worktree location mode" }));
+  await userEvent.click(screen.getByRole("option", { name: "Inside the project" }));
+  expect(state.update).toHaveBeenCalledExactlyOnceWith(
+    { worktreesDirectory: ".worktrees" },
+    expect.anything(),
+  );
+
+  state.update.mockReset();
+  await userEvent.click(screen.getByRole("combobox", { name: "Worktree location mode" }));
+  await userEvent.click(screen.getByRole("option", { name: "Custom folder" }));
+  await expect.element(screen.getByRole("textbox", { name: "Worktree location" })).toHaveValue("");
+  expect(state.update).not.toHaveBeenCalled();
+  await enterLocation(screen, "/srv/worktrees");
+  expect(state.update).toHaveBeenCalledExactlyOnceWith(
+    { worktreesDirectory: "/srv/worktrees" },
+    expect.anything(),
+  );
 });

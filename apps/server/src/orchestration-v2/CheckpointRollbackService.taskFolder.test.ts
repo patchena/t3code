@@ -172,8 +172,7 @@ const layerFor = (state: State, options: Options) => {
           layerProjections,
           layerProjects,
           layerTaskFolders,
-          layerConfig,
-          layerNode,
+          layerGit,
           ServerSettings.layerTest(),
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({

@@ -216,10 +216,20 @@ This needs Git 2.35 or newer.
 
 ## Worktree location
 
-New worktrees go in the `worktrees` folder of the T3 home directory. To put them somewhere else,
-such as another drive, set **Settings → Worktrees → Worktree location** to an absolute path like
-`D:\worktrees` or `~/worktrees`. The setting is per machine. Existing worktrees stay where they
-are, and cleanup covers both the default folder and the custom one.
+**Settings → Worktrees → Worktree location** chooses where new worktrees go, per machine:
+
+- **T3 home folder** keeps them in the `worktrees` folder of the T3 home directory.
+- **Inside the project** creates them in a folder of each repository's main checkout, `.worktrees`
+  unless you enter another relative folder such as `.claude/worktrees`. Subfolder and linked
+  worktree projects use the same main checkout; bare repositories need a custom folder. T3 Code
+  excludes the folder locally in Git without editing `.gitignore`, and refuses tracked-file
+  collisions, symlinks, or ignore rules that would expose the worktrees to `git add`. Search, file
+  watchers, and builds can see nested checkouts unless they skip ignored folders. Every selected
+  connected server must support this option.
+- **Custom folder** takes an absolute path on any drive, like `D:\worktrees` or `~/worktrees`.
+
+Existing worktrees stay where they are. Changing the location keeps their threads and cleanup
+working at their original folders.
 
 ## Fast worktree checkout on macOS
 

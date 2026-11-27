@@ -114,6 +114,7 @@ const layerLegacyV1ThreadImporterProvided = LegacyV1ThreadImporter.layer.pipe(
 export const layerProjectService = ProjectService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      GitVcsDriver.layer,
       ProjectStore.layer,
       ProjectionStore.layer,
       layerEventSink,
@@ -183,9 +184,14 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
   ),
 );
 
+const layerThreadWorktreeRestoreProvided = layerThreadWorktreeRestore.pipe(
+  Layer.provide(GitVcsDriver.layer),
+);
+
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      GitVcsDriver.layer,
       layerContextHandoffServiceProvided,
       layerEventSink,
       IdAllocator.layer,
@@ -196,7 +202,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerRuntimePolicyProvided,
       TurnItemPositionStore.layer,
       // The same instance as thread management's, which hands over send-time recreations.
-      layerThreadWorktreeRestore,
+      layerThreadWorktreeRestoreProvided,
     ),
   ),
 );
@@ -217,6 +223,7 @@ const layerRuntimeRequestServiceProvided = RuntimeRequestService.layer.pipe(
 const layerCheckpointRollbackServiceProvided = CheckpointRollbackService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      GitVcsDriver.layer,
       ProjectStore.layer,
       layerCheckpointServiceProvided,
       layerEventSink,
@@ -294,7 +301,7 @@ const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImp
       layerLegacyV1ThreadImporterProvided,
       layerCommandReceiptStoreProvided,
       layerProviderSessionManagerProvided,
-      layerThreadWorktreeRestore,
+      layerThreadWorktreeRestoreProvided,
     ),
   ),
 );
