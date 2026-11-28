@@ -42,7 +42,12 @@ import {
 } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import {
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+  SettingsSelectTrigger,
+} from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { useSearchableSetting } from "./settingsSearch";
@@ -1094,14 +1099,13 @@ function ConnectionsSettingsContent({
                 handleSelectWslMode(value);
               }}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-full sm:w-56"
+              <SettingsSelectTrigger
+                className="sm:min-w-56"
                 aria-label={gt("WSL backend")}
                 disabled={isUpdatingWslBackend}
               >
                 <SelectValue>{selectLabel}</SelectValue>
-              </SelectTrigger>
+              </SettingsSelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 <SelectItem hideIndicator value={BACKEND_VALUE_WSL_OFF}>
                   {gt("Off", { $context: "WSL backend is off" })}

@@ -258,7 +258,7 @@ export function ComposerControlsBar(props: {
         }
       }}
       data-chat-provider-unavailable="true"
-      className="shrink-0"
+      className="h-auto min-h-7 min-w-0 shrink whitespace-normal py-0 text-start"
     >
       <CircleAlertIcon className="size-4" />
       {providerSetupInstanceId ? gt("Open provider settings") : gt("No provider available")}

@@ -134,8 +134,8 @@ function CheckoutWorktreeLayout({
         <SettingsRow
           key={command.kind}
           title={
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="min-w-0 truncate">{m(COMMAND_TITLES[command.kind])}</span>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="min-w-0">{m(COMMAND_TITLES[command.kind])}</span>
               {policyDenial !== undefined ? (
                 <Badge size="sm" variant="outline">
                   <T>Off</T>

@@ -371,10 +371,10 @@ function ProcessDiagnosticsTable({
             <col className="w-[24%]" />
             <col className="w-[8%]" />
             <col className="w-[10%]" />
-            <col className="w-[33%]" />
+            <col />
             <col className="w-[8%]" />
             <col className="w-[11%]" />
-            <col className="w-[6%]" />
+            <col className="w-24" />
           </colgroup>
           <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-2xs uppercase tracking-widest text-muted-foreground/70">
             <tr>
@@ -437,7 +437,7 @@ function ProcessDiagnosticsTable({
                 <td className="px-3 py-2 text-right align-middle font-mono tabular-nums text-muted-foreground">
                   {process.pid}
                 </td>
-                <td className="truncate px-3 py-2 align-middle text-muted-foreground">
+                <td className="px-3 py-2 align-middle text-muted-foreground">
                   {formatProcessType(process, m)}
                 </td>
                 <td className="p-2 align-middle sm:pr-4">

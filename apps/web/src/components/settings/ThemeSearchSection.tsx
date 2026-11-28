@@ -378,7 +378,11 @@ export function ThemeSearchSection({
                 value={sortBy}
                 onValueChange={handleSortChange}
               >
-                <SelectTrigger size="sm" className="w-40" aria-label={gt("Sort themes")}>
+                <SelectTrigger
+                  size="sm"
+                  className="w-auto min-w-40 max-w-full"
+                  aria-label={gt("Sort themes")}
+                >
                   <SelectValue>
                     {messages(SORT_OPTIONS.find((option) => option.value === sortBy)?.label ?? "")}
                   </SelectValue>

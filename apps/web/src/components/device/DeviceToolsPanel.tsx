@@ -401,7 +401,12 @@ function ChoiceSelect<V extends string>(props: {
         if (value !== null && value !== props.value) void props.onChange(value as V);
       }}
     >
-      <SelectTrigger size="xs" className="w-40" aria-label={props.ariaLabel}>
+      <SelectTrigger
+        size="xs"
+        wrapValue
+        className="w-auto min-w-40 max-w-full"
+        aria-label={props.ariaLabel}
+      >
         <SelectValue>
           {current ? (
             m(current.label)
@@ -585,7 +590,7 @@ function PermissionsSection(props: {
         disabled={props.disabled}
         onChange={(event) => setAppId(event.target.value)}
       />
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 pointer-coarse:gap-y-5">
         <ChoiceSelect
           ariaLabel={gt("Permission")}
           value={permission}

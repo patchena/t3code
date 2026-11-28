@@ -2011,9 +2011,9 @@ function CheckoutGitActionsControl({
               <p className="text-xs text-muted-foreground">{featureBranchUnavailableReason}</p>
             )}
           </DialogHeader>
-          <DialogFooter variant="bare" className="sm:flex-wrap sm:items-center">
+          <DialogFooter variant="bare" className="sm:items-center">
             <Button
-              className="w-full sm:mr-auto sm:w-auto"
+              className="sm:mr-auto"
               variant="outline"
               size="sm"
               onClick={() => setPendingDefaultBranchAction(null)}
@@ -2021,17 +2021,15 @@ function CheckoutGitActionsControl({
               <T>Abort</T>
             </Button>
             <Button
-              className="w-full max-w-full sm:w-auto"
               variant="outline"
-              size="sm-multiline"
+              size="sm"
               onClick={() => continuePendingDefaultBranchAction(false)}
               disabled={!canWriteSourceControl}
             >
               {pendingDefaultBranchActionCopy?.continueLabel ?? gt("Continue")}
             </Button>
             <Button
-              className="w-full max-w-full sm:w-auto"
-              size="sm-multiline"
+              size="sm"
               onClick={() => continuePendingDefaultBranchAction(true)}
               disabled={!canCreateFeatureBranch || featureBranchUnavailableReason !== null}
             >

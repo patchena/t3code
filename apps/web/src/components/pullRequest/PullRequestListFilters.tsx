@@ -265,7 +265,7 @@ export function PullRequestFilterRadioSubmenu<Value extends string>({
       <MenuSubTrigger>
         <PullRequestFilterOptionIcon option={current} />
         <span className="flex-1">{label}</span>
-        <span className="min-w-0 max-w-32 truncate text-xs text-muted-foreground">
+        <span className="min-w-0 max-w-32 text-end text-xs text-muted-foreground">
           {current.label}
         </span>
       </MenuSubTrigger>

@@ -172,11 +172,14 @@ export function CommandPaletteTitleIcon(props: { children: ReactNode }) {
 function CommandPaletteTitle({
   item,
 }: {
-  item: Pick<CommandPaletteActionItem | CommandPaletteSubmenuItem, "title">;
+  item: Pick<CommandPaletteActionItem | CommandPaletteSubmenuItem, "title" | "truncateTitle">;
 }) {
   const { title } = item;
   return (
-    <span className="truncate" dir={typeof title === "string" ? textDirection(title) : undefined}>
+    <span
+      className={item.truncateTitle ? "truncate" : undefined}
+      dir={typeof title === "string" ? textDirection(title) : undefined}
+    >
       {title}
     </span>
   );

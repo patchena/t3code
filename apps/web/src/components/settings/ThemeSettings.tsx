@@ -759,7 +759,7 @@ export function ThemeLibrary({
             {renderWireframe(mode)}
             <span
               className={cn(
-                "flex items-center justify-center text-xs font-medium",
+                "text-center text-xs font-medium hyphens-auto",
                 isActive ? "text-foreground" : "text-muted-foreground",
               )}
             >

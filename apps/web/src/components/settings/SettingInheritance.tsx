@@ -318,7 +318,7 @@ export function SettingInheritance({
                   <li
                     key={layer.key}
                     className={cn(
-                      "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 py-1",
+                      "grid grid-cols-[minmax(0,1fr)_fit-content(60%)] items-center gap-x-3 rounded-md px-2 py-1",
                       layer.effective && "bg-foreground/[0.06]",
                     )}
                   >
@@ -340,7 +340,9 @@ export function SettingInheritance({
                             : "text-muted-foreground/60",
                       )}
                     >
-                      <span className="max-w-32 truncate">{layer.value}</span>
+                      <span className="min-w-0 text-right [overflow-wrap:anywhere]">
+                        {layer.value}
+                      </span>
                       {layer.effective ? (
                         <CheckIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
                       ) : (
@@ -369,7 +371,7 @@ export function SettingInheritance({
                       render={
                         <Button
                           variant="ghost"
-                          size="sm-multiline"
+                          size="sm"
                           className="w-full justify-start text-left"
                         />
                       }
@@ -456,7 +458,7 @@ export function SettingInheritance({
                       {overriding.map((project) => (
                         <li
                           key={`${project.environmentId}:${project.projectId}`}
-                          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-1"
+                          className="grid grid-cols-[minmax(0,1fr)_fit-content(60%)] items-center gap-x-3 px-2 py-1"
                         >
                           <span className="flex min-w-0 flex-col items-start">
                             <InlineButton
@@ -471,7 +473,7 @@ export function SettingInheritance({
                               </span>
                             ) : null}
                           </span>
-                          <span className="max-w-32 truncate text-muted-foreground tabular-nums">
+                          <span className="min-w-0 text-right text-muted-foreground tabular-nums [overflow-wrap:anywhere]">
                             {isProjectScopedSettingKey(key)
                               ? formatValue(
                                   key,

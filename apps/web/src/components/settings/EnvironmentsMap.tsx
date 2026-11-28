@@ -1094,7 +1094,7 @@ function FleetLegend({ twoWay }: { readonly twoWay: boolean }) {
   return (
     <ul
       aria-label={gt("How to read the lines")}
-      className="flex min-w-0 items-center gap-x-3 overflow-clip text-2xs whitespace-nowrap text-muted-foreground"
+      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-2xs whitespace-nowrap text-muted-foreground"
     >
       <li className="flex items-center gap-1.5">
         {sample("in-use")}
@@ -2201,7 +2201,7 @@ const FleetScene = memo(function FleetScene({
                 </span>
                 <span
                   className={cn(
-                    "block truncate text-2xs leading-4",
+                    "line-clamp-2 text-2xs leading-4 [overflow-wrap:anywhere]",
                     node.outgoing === "error" && node.phase === "connected"
                       ? "text-destructive"
                       : "text-muted-foreground",

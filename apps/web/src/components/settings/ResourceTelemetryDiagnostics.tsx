@@ -586,7 +586,7 @@ function ProcessTable({
       >
         <table className="w-full min-w-[1320px] table-fixed text-left text-xs">
           <colgroup>
-            <col className="w-[20%]" />
+            <col />
             <col className="w-[10%]" />
             <col className="w-[7%]" />
             <col className="w-[8%]" />
@@ -596,7 +596,7 @@ function ProcessTable({
             <col className="w-[10%]" />
             <col className="w-[8%]" />
             <col className="w-[6%]" />
-            <col className="w-[4%]" />
+            <col className="w-24" />
           </colgroup>
           <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-3xs uppercase tracking-widest text-muted-foreground/65">
             <tr>
@@ -652,7 +652,7 @@ function ProcessTable({
                     onToggle={toggle}
                   />
                 </td>
-                <td className="truncate px-3 py-2 text-2xs text-muted-foreground">
+                <td className="px-3 py-2 text-2xs text-muted-foreground">
                   {categoryLabel(process.category, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
@@ -782,7 +782,7 @@ function HistoryProcessTable({
                     </TooltipPopup>
                   </Tooltip>
                 </td>
-                <td className="truncate px-3 py-2 text-2xs text-muted-foreground">
+                <td className="px-3 py-2 text-2xs text-muted-foreground">
                   {categoryLabel(process.category, messages)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">

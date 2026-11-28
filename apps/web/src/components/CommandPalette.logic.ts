@@ -56,25 +56,13 @@ export function buildLinkedThreadActionItems(
     value: `thread:${input.environmentId}:${thread.id}`,
     threadRef: { environmentId: input.environmentId, threadId: thread.id },
     title: thread.title || resolve(msg("Untitled thread")),
+    truncateTitle: true,
     description:
       thread.archivedAt === null ? resolve(msg("Linked thread")) : resolve(msg("Archived thread")),
     searchTerms: [input.query, thread.title],
     icon: input.icon,
     run: () => input.runThread({ environmentId: input.environmentId, id: thread.id }),
   }));
-}
-
-export function browseInputEndPaddingClass(input: {
-  readonly willCreateProjectPath: boolean;
-  readonly hasHighlightedBrowseItem: boolean;
-}): string {
-  if (input.willCreateProjectPath) {
-    return "*:data-[slot=autocomplete-input]:pe-38!";
-  }
-  if (input.hasHighlightedBrowseItem) {
-    return "*:data-[slot=autocomplete-input]:pe-30!";
-  }
-  return "*:data-[slot=autocomplete-input]:pe-24!";
 }
 
 export type SearchOverlayMode = "command" | "files" | "content";
@@ -195,6 +183,7 @@ export interface CommandPaletteItem {
   readonly value: string;
   readonly searchTerms: ReadonlyArray<string>;
   readonly title: ReactNode;
+  readonly truncateTitle?: boolean;
   /** The title as plain text, for searching, when `title` is styled. */
   readonly searchTitle?: string;
   readonly description?: ReactNode;
@@ -402,6 +391,7 @@ export function buildProjectActionItems(input: {
         ...(input.searchTerms?.(project) ?? []),
       ],
       title: project.displayName,
+      truncateTitle: true,
       description: input.renderDescription?.(project) ?? project.workspaceRoot,
       icon: input.icon(project),
       ...(input.shortcutCommand !== undefined ? { shortcutCommand: input.shortcutCommand } : {}),
@@ -506,6 +496,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
           input.environmentLabelOf?.(thread),
         ),
         title: thread.title,
+        truncateTitle: true,
         description,
         timestamp: formatRelativeTimeLabel(
           thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
@@ -763,6 +754,7 @@ export function buildBrowseGroups(
       value: `browse:${entry.fullPath}`,
       searchTerms: [input.browseQuery, entry.fullPath, entry.name],
       title: entry.name,
+      truncateTitle: true,
       icon: input.directoryIcon,
       keepOpen: true,
       run: async () => {

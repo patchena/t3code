@@ -35,6 +35,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -192,47 +193,69 @@ export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedT
     label: "stop guest share",
   });
   const [closing, setClosing] = useState(false);
-  if (share === null) return null;
-  return (
-    <div className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs">
-      <UserIcon aria-hidden className="size-3.5" />
-      <GuestShareStatus share={share} />
-      <Button
-        size="xs"
-        variant="ghost-muted"
-        disabled={closing}
-        onClick={async () => {
-          setClosing(true);
-          await closeGuestShare({
-            environmentId: threadRef.environmentId,
-            input: { threadId: threadRef.threadId },
-          });
-          setClosing(false);
-        }}
-      >
-        <T>Stop sharing</T>
-      </Button>
-    </div>
-  );
-}
-
-function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
   const gt = useGT();
-  const expired = useDeadlinePassed(Date.parse(share.expiresAt));
-  // The share stays on the thread after it expires, until the owner clears it.
-  if (expired) {
-    return (
-      <span>
-        <T>Guest link expired</T>
-      </span>
-    );
-  }
+  const expired = useDeadlinePassed(share === null ? null : Date.parse(share.expiresAt));
+  if (share === null) return null;
+  const status = expired ? (
+    <T>Guest link expired</T>
+  ) : share.guestName !== null ? (
+    gt("{guestName} is a guest", { guestName: share.guestName })
+  ) : (
+    gt("Guest link active")
+  );
+  const stopButton = (
+    <Button
+      size="xs"
+      variant="ghost-muted"
+      disabled={closing}
+      onClick={async () => {
+        setClosing(true);
+        await closeGuestShare({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId },
+        });
+        setClosing(false);
+      }}
+    >
+      <T>Stop sharing</T>
+    </Button>
+  );
   return (
-    <span>
-      {share.guestName !== null
-        ? gt("{guestName} is a guest", { guestName: share.guestName })
-        : gt("Guest link active")}
-    </span>
+    <div className="flex min-w-0 max-w-80 shrink-0 items-center gap-1 @2xl/chat-header:shrink">
+      <Popover key={`${threadRef.environmentId}:${threadRef.threadId}`}>
+        <PopoverTrigger
+          openOnHover
+          delay={250}
+          closeDelay={100}
+          className="flex min-w-0 items-center justify-center pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+        >
+          <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground text-xs">
+            <UserIcon
+              aria-hidden
+              className={cn(
+                "size-3.5 shrink-0",
+                expired ? "text-warning" : "text-success @2xl/chat-header:text-muted-foreground",
+              )}
+            />
+            {expired ? (
+              <span aria-hidden className="@2xl/chat-header:hidden">
+                {gt("Expired")}
+              </span>
+            ) : null}
+            <span className="sr-only min-w-0 @2xl/chat-header:not-sr-only @2xl/chat-header:truncate">
+              {status}
+            </span>
+          </span>
+        </PopoverTrigger>
+        <PopoverPopup aria-label={gt("Guest link")} tooltipStyle touchBackdrop>
+          <div className="flex max-w-[calc(100vw-2rem)] flex-col items-start gap-1 wrap-anywhere pointer-coarse:gap-5">
+            {status}
+            {stopButton}
+          </div>
+        </PopoverPopup>
+      </Popover>
+      <div className="hidden @2xl/chat-header:flex">{stopButton}</div>
+    </div>
   );
 }
 

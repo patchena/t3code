@@ -434,7 +434,7 @@ export function CloudEnvironmentConnectRows({
             <TooltipTrigger
               render={<span tabIndex={0} />}
               className={cn(
-                "max-w-[45%] shrink-0 truncate text-xs",
+                "max-w-[45%] shrink-0 text-end text-xs",
                 savedConnection?.tone === "error" ? "text-destructive" : "text-muted-foreground",
               )}
             >
@@ -493,7 +493,7 @@ export function CloudEnvironmentConnectRows({
             </div>
             <p
               className={cn(
-                "mt-1 truncate text-xs",
+                "mt-1 text-xs",
                 savedConnection?.tone === "error" ||
                   (savedConnection?.tone === "connecting" &&
                     savedEnvironment?.connection.error &&

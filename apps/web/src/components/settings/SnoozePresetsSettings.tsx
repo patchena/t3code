@@ -385,7 +385,7 @@ function SnoozePresetFields(props: {
           onChange(next);
         }}
       >
-        <SelectTrigger size="sm" className="w-32" aria-label={gt("When")}>
+        <SelectTrigger size="sm" className="w-auto max-w-full" aria-label={gt("When")}>
           <SelectValue />
         </SelectTrigger>
         <SelectPopup>
@@ -494,7 +494,7 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
       >
         <SelectTrigger
           size="sm"
-          className="w-28"
+          className="w-auto max-w-full"
           aria-label={gt("Unit", { $context: "unit of time" })}
         >
           <SelectValue />

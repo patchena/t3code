@@ -14,7 +14,7 @@ export function ChatGptSharingControl({ provider }: { provider: ServerProvider |
   );
   if (!usesChatGptSharing(provider)) return null;
   return (
-    <div className="flex items-center justify-between gap-4 border-t px-3 py-2">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 pointer-coarse:gap-y-2.5 border-t px-3 py-2">
       <Tooltip>
         <TooltipTrigger
           render={

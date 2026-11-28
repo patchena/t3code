@@ -51,7 +51,7 @@ export function CommandPaletteSubmitButton(props: {
             id={props.id}
             variant="outline"
             size="xs"
-            className="absolute inset-e-2.5 top-1/2 -translate-y-1/2"
+            className="me-2.5"
             aria-label={props.ariaLabel}
             disabled={props.disabled}
             onMouseDown={(event) => {
@@ -62,7 +62,7 @@ export function CommandPaletteSubmitButton(props: {
         }
       >
         <span>{props.label}</span>
-        <KbdGroup className="pointer-events-none -me-0.5">
+        <KbdGroup className="pointer-events-none -my-0.5 -me-0.5">
           <Kbd>{props.shortcutLabel}</Kbd>
         </KbdGroup>
       </TooltipTrigger>

@@ -309,6 +309,7 @@ function CollapsedSummaryRow({ snapshot }: { snapshot: WorktreeSetupSnapshot }) 
     <WorkLogRow
       data-worktree-setup-stage="summary"
       data-worktree-setup-status={status}
+      wrapLabel
       icon={
         <span className="text-icon-muted">
           <StageIcon status={status} />

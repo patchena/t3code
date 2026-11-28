@@ -109,20 +109,17 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           <span aria-live="polite" className="sr-only">
             {announcement.text}
           </span>
-          <span
-            aria-hidden
-            className={cn(
-              "min-w-10 text-center text-xs tabular-nums",
-              noResults ? "text-destructive" : "text-muted-foreground",
-            )}
-          >
-            {label}
-          </span>
-          {props.status === "error" ? (
-            <Button size="xs" variant="ghost" onClick={props.onRetry}>
-              <T>Retry</T>
-            </Button>
-          ) : null}
+          {props.status === "error" ? null : (
+            <span
+              aria-hidden
+              className={cn(
+                "min-w-10 text-center text-xs tabular-nums",
+                noResults ? "text-destructive" : "text-muted-foreground",
+              )}
+            >
+              {label}
+            </span>
+          )}
           <Button
             size="icon-xs"
             variant="ghost"
@@ -151,6 +148,16 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           </Button>
         </InputGroupAddon>
       </InputGroup>
+      {props.status === "error" ? (
+        <div className="dropdown-glass mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl py-1 ps-3 pe-1 pointer-coarse:mt-2.5">
+          <span aria-hidden className="min-w-0 text-xs text-destructive">
+            {label}
+          </span>
+          <Button size="xs" variant="ghost" className="ms-auto" onClick={props.onRetry}>
+            <T>Retry</T>
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -728,7 +728,7 @@ function GuestComposer({
             {error}
           </p>
         ) : (
-          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground">
             <T>The owner approves each message</T>
           </p>
         )}

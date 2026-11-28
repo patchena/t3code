@@ -3758,8 +3758,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   type="button"
                   data-chat-composer-transition-prompt="true"
                   className={cn(
-                    "min-w-0 flex-1 truncate bg-transparent p-0 text-left text-sm focus:outline-none",
-                    prompt.trim() ? "text-foreground" : "text-placeholder",
+                    "min-w-0 flex-1 bg-transparent p-0 text-left text-sm focus:outline-none",
+                    prompt.trim() ? "truncate text-foreground" : "text-placeholder",
                   )}
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={expandMobileComposerStable}
@@ -4067,14 +4067,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   data-chat-composer-primary-actions-compact={
                     isComposerPrimaryActionsCompact ? "true" : "false"
                   }
-                  className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                  className={cn(
+                    "flex min-w-0 flex-1 items-center justify-end gap-2",
+                    showProviderUnavailable && "flex-wrap pointer-coarse:gap-y-4",
+                  )}
                 >
                   <div
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
                     className={cn(
-                      "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
+                      "relative flex min-w-0 items-center justify-end gap-0.5",
+                      showProviderUnavailable ? "flex-auto" : "flex-1",
                       dictationTakesFooter && "hidden",
                     )}
                   >

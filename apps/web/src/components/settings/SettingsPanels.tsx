@@ -114,6 +114,7 @@ import {
   SettingsPageContainer,
   SettingsRow,
   SettingsSection,
+  SettingsSelectTrigger,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
@@ -395,14 +396,12 @@ function AboutVersionSection() {
                 }
               }}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-full sm:w-40"
+              <SettingsSelectTrigger
                 aria-label={gt("Update track")}
                 disabled={switchChannel !== null || updateRun !== null}
               >
                 <SelectValue>{channelSwitchLabel(selectedUpdateChannel, messages)}</SelectValue>
-              </SelectTrigger>
+              </SettingsSelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 <SelectItem hideIndicator value="latest">
                   <T>Stable</T>
@@ -925,11 +924,11 @@ export function GeneralSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-44" aria-label={gt("Project order")}>
+              <SettingsSelectTrigger className="sm:min-w-44" aria-label={gt("Project order")}>
                 <SelectValue>
                   {m(SIDEBAR_PROJECT_SORT_ORDER_LABELS[settings.sidebarProjectSortOrder])}
                 </SelectValue>
-              </SelectTrigger>
+              </SettingsSelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 {SidebarProjectSortOrder.literals.map((sortOrder) => (
                   <SelectItem hideIndicator key={sortOrder} value={sortOrder}>
@@ -1099,15 +1098,11 @@ export function GeneralSettingsPanel() {
                   }
                 }}
               >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full sm:w-40"
-                  aria-label={gt("Quit shortcut behavior")}
-                >
+                <SettingsSelectTrigger aria-label={gt("Quit shortcut behavior")}>
                   <SelectValue>
                     {m(QUIT_CONFIRMATION_MODE_LABELS[settings.confirmQuit])}
                   </SelectValue>
-                </SelectTrigger>
+                </SettingsSelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   {Object.entries(QUIT_CONFIRMATION_MODE_LABELS).map(([value, label]) => (
                     <SelectItem hideIndicator key={value} value={value}>
@@ -1146,13 +1141,13 @@ export function GeneralSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Language")}>
+              <SettingsSelectTrigger aria-label={gt("Language")}>
                 <SelectValue>
                   {languageValue === SYSTEM_LANGUAGE
                     ? m(TIMESTAMP_FORMAT_LABELS.locale)
                     : nativeLanguageName(languageValue)}
                 </SelectValue>
-              </SelectTrigger>
+              </SettingsSelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 <SelectItem hideIndicator value={SYSTEM_LANGUAGE}>
                   {m(TIMESTAMP_FORMAT_LABELS.locale)}
@@ -1190,13 +1185,9 @@ export function GeneralSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-full sm:w-40"
-                aria-label={gt("Timestamp format")}
-              >
+              <SettingsSelectTrigger aria-label={gt("Timestamp format")}>
                 <SelectValue>{m(TIMESTAMP_FORMAT_LABELS[settings.timestampFormat])}</SelectValue>
-              </SelectTrigger>
+              </SettingsSelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 <SelectItem hideIndicator value="locale">
                   {m(TIMESTAMP_FORMAT_LABELS.locale)}
@@ -1555,11 +1546,11 @@ function ToolCallVisibilityRow() {
             if (isToolCallVisibility(value)) updateSettings({ toolCallVisibility: value });
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Tool calls in chat")}>
+          <SettingsSelectTrigger aria-label={gt("Tool calls in chat")}>
             <SelectValue>
               {messages(TOOL_CALL_VISIBILITY_LABELS[settings.toolCallVisibility])}
             </SelectValue>
-          </SelectTrigger>
+          </SettingsSelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {ToolCallVisibility.literals.map((value) => (
               <SelectItem key={value} value={value}>
@@ -1615,15 +1606,14 @@ function ScreenReaderAnnouncementsRow() {
             }
           }}
         >
-          <SelectTrigger
-            size="sm"
-            className="w-full sm:w-48"
+          <SettingsSelectTrigger
+            className="sm:min-w-48"
             aria-label={gt("Screen reader announcements")}
           >
             <SelectValue>
               {messages(SCREEN_READER_ANNOUNCEMENTS_LABELS[settings.screenReaderAnnouncements])}
             </SelectValue>
-          </SelectTrigger>
+          </SettingsSelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {ScreenReaderAnnouncements.literals.map((value) => (
               <SelectItem key={value} value={value}>
@@ -1691,42 +1681,38 @@ function DiffColorsSettingsRow() {
         ) : null
       }
       control={
-        <div className="w-full sm:w-40">
-          <Select
-            value={settings.diffColorScheme}
-            onValueChange={(value) => {
-              if (value === "red-green" || value === "blue-orange")
-                updateSettings({ diffColorScheme: value });
-            }}
-          >
-            <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt("Diff colors")}>
-              <span
-                aria-hidden="true"
-                className={
-                  settings.diffColorScheme === "blue-orange"
-                    ? "flex shrink-0 flex-row-reverse gap-1"
-                    : "flex shrink-0 gap-1"
-                }
-              >
-                <span className="size-2 rounded-full bg-diff-deletion" />
-                <span className="size-2 rounded-full bg-diff-addition" />
-              </span>
-              <SelectValue>
-                {settings.diffColorScheme === "blue-orange"
-                  ? gt("Blue & orange")
-                  : gt("Red & green")}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              <SelectItem value="red-green">
-                <T>Red & green (default)</T>
-              </SelectItem>
-              <SelectItem value="blue-orange">
-                <T>Blue & orange</T>
-              </SelectItem>
-            </SelectPopup>
-          </Select>
-        </div>
+        <Select
+          value={settings.diffColorScheme}
+          onValueChange={(value) => {
+            if (value === "red-green" || value === "blue-orange")
+              updateSettings({ diffColorScheme: value });
+          }}
+        >
+          <SettingsSelectTrigger aria-label={gt("Diff colors")}>
+            <span
+              aria-hidden="true"
+              className={
+                settings.diffColorScheme === "blue-orange"
+                  ? "flex shrink-0 flex-row-reverse gap-1"
+                  : "flex shrink-0 gap-1"
+              }
+            >
+              <span className="size-2 rounded-full bg-diff-deletion" />
+              <span className="size-2 rounded-full bg-diff-addition" />
+            </span>
+            <SelectValue>
+              {settings.diffColorScheme === "blue-orange" ? gt("Blue & orange") : gt("Red & green")}
+            </SelectValue>
+          </SettingsSelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            <SelectItem value="red-green">
+              <T>Red & green (default)</T>
+            </SelectItem>
+            <SelectItem value="blue-orange">
+              <T>Blue & orange</T>
+            </SelectItem>
+          </SelectPopup>
+        </Select>
       }
     />
   );
@@ -1764,9 +1750,9 @@ export function DiffsSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Diff layout")}>
+              <SettingsSelectTrigger aria-label={gt("Diff layout")}>
                 <SelectValue>{messages(DIFF_LAYOUT_LABELS[settings.diffLayout])}</SelectValue>
-              </SelectTrigger>
+              </SettingsSelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 <SelectItem hideIndicator value="stacked">
                   {messages(DIFF_LAYOUT_LABELS.stacked)}
@@ -1829,15 +1815,11 @@ export function DiffsSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-full sm:w-40"
-                aria-label={gt("Default diff file state")}
-              >
+              <SettingsSelectTrigger aria-label={gt("Default diff file state")}>
                 <SelectValue>
                   {settings.diffFilesCollapsed ? gt("Collapsed") : gt("Expanded")}
                 </SelectValue>
-              </SelectTrigger>
+              </SettingsSelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
                 <SelectItem hideIndicator value="expanded">
                   <T>Expanded</T>
@@ -1933,11 +1915,7 @@ function ScopedCompactIdleThreadsRow() {
             if (mode) updateSettings({ idleCompaction: mode.value });
           }}
         >
-          <SelectTrigger
-            size="sm"
-            className="w-full sm:w-56"
-            aria-label={gt("Compact idle threads")}
-          >
+          <SettingsSelectTrigger className="sm:min-w-56" aria-label={gt("Compact idle threads")}>
             <SelectValue>
               {(value: string | null) =>
                 value === null
@@ -1947,7 +1925,7 @@ function ScopedCompactIdleThreadsRow() {
                     : undefined
               }
             </SelectValue>
-          </SelectTrigger>
+          </SettingsSelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {IDLE_COMPACTION_MODES.map((mode) => (
               <SelectItem
@@ -2383,9 +2361,8 @@ export function ThreadsSettingsPanel() {
                   }
                 }}
               >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full sm:w-56"
+                <SettingsSelectTrigger
+                  className="sm:min-w-56"
                   aria-label={gt("Response streaming")}
                 >
                   <SelectValue>
@@ -2393,7 +2370,7 @@ export function ThreadsSettingsPanel() {
                       value === null ? gt("Mixed") : messages(RESPONSE_STREAMING_MODE_LABELS[value])
                     }
                   </SelectValue>
-                </SelectTrigger>
+                </SettingsSelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   <SelectItem hideIndicator value="turn">
                     {messages(RESPONSE_STREAMING_MODE_LABELS.turn)}

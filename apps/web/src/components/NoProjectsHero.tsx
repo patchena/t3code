@@ -38,7 +38,7 @@ export function NoProjectsHero() {
                   ? gt("Add a project to start your first thread.")
                   : gt("Add a project, or start without one.")}
               </EmptyDescription>
-              <div className="mt-6 flex justify-center gap-2">
+              <div className="mt-6 flex w-full flex-wrap justify-center gap-2 pointer-coarse:gap-y-4">
                 <Button size="sm" onClick={() => openCommandPalette({ open: "add-project" })}>
                   <PlusIcon className="size-4" />
                   <T>Add project</T>

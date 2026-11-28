@@ -257,7 +257,11 @@ export function CustomModelEditor({
             updateDescriptor(descriptor.key, { type: value === "boolean" ? "boolean" : "select" })
           }
         >
-          <SelectTrigger size="compact" className="w-24" aria-label={gt("Option type")}>
+          <SelectTrigger
+            size="compact"
+            className="w-auto max-w-full"
+            aria-label={gt("Option type")}
+          >
             <SelectValue>
               {descriptor.type === "boolean"
                 ? gt("Toggle", { $context: "noun, on/off option type" })
@@ -341,7 +345,7 @@ export function CustomModelEditor({
             <Select value={START_FROM_NONE} onValueChange={handleStartFrom}>
               <SelectTrigger
                 size="compact"
-                className="w-44"
+                className="w-auto min-w-44 max-w-full"
                 aria-label={gt("Copy options from a built-in model")}
               >
                 <SelectValue>
