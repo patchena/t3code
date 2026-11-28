@@ -114,39 +114,41 @@ export function PullRequestDetailTabBar<Tab extends string>({
   useEffect(() => () => clearTimeout(pointerIntent.current), []);
   return (
     <nav
-      className="col-span-2 flex min-w-0 flex-wrap items-center gap-2 border-t border-border/60 px-4 py-2"
+      className="col-span-2 flex min-w-0 flex-wrap items-center gap-2 pointer-coarse:gap-y-5 border-t border-border/60 px-4 py-2"
       aria-label={gt("Pull request tabs")}
       inert={inert}
     >
-      <ToggleGroup
-        className="shrink-0"
-        size="segmented"
-        variant="segmented"
-        value={[value]}
-        onValueChange={(next) => {
-          const nextTab = tabs.find((item) => item.value === next[0])?.value;
-          if (nextTab) onValueChange?.(nextTab);
-        }}
-      >
-        {tabs.map((tab) => (
-          <Toggle
-            key={tab.value}
-            value={tab.value}
-            onPointerEnter={
-              onTabIntent
-                ? () => {
-                    clearTimeout(pointerIntent.current);
-                    pointerIntent.current = setTimeout(() => onTabIntent(tab.value), 150);
-                  }
-                : undefined
-            }
-            onPointerLeave={onTabIntent ? () => clearTimeout(pointerIntent.current) : undefined}
-            onFocus={onTabIntent ? () => onTabIntent(tab.value) : undefined}
-          >
-            {tab.label}
-          </Toggle>
-        ))}
-      </ToggleGroup>
+      <div className="-my-2 max-w-full overflow-x-auto py-2">
+        <ToggleGroup
+          className="flex-nowrap *:whitespace-nowrap"
+          size="segmented"
+          variant="segmented"
+          value={[value]}
+          onValueChange={(next) => {
+            const nextTab = tabs.find((item) => item.value === next[0])?.value;
+            if (nextTab) onValueChange?.(nextTab);
+          }}
+        >
+          {tabs.map((tab) => (
+            <Toggle
+              key={tab.value}
+              value={tab.value}
+              onPointerEnter={
+                onTabIntent
+                  ? () => {
+                      clearTimeout(pointerIntent.current);
+                      pointerIntent.current = setTimeout(() => onTabIntent(tab.value), 150);
+                    }
+                  : undefined
+              }
+              onPointerLeave={onTabIntent ? () => clearTimeout(pointerIntent.current) : undefined}
+              onFocus={onTabIntent ? () => onTabIntent(tab.value) : undefined}
+            >
+              {tab.label}
+            </Toggle>
+          ))}
+        </ToggleGroup>
+      </div>
       {children}
     </nav>
   );
@@ -160,14 +162,11 @@ export function PullRequestChecksStatusLine({
 }: Omit<ComponentProps<"span">, "children"> & { icon: ReactNode; label: ReactNode }) {
   return (
     <span
-      className={cn(
-        "ml-auto flex h-4 min-w-0 flex-1 flex-wrap content-start items-center justify-end gap-x-1.5 overflow-hidden text-xs",
-        className,
-      )}
+      className={cn("ml-auto flex min-w-0 items-center justify-end gap-x-1.5 text-xs", className)}
       {...props}
     >
       {icon}
-      <span className="whitespace-nowrap">{label}</span>
+      <span>{label}</span>
     </span>
   );
 }

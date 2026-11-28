@@ -880,7 +880,7 @@ export const BranchToolbar = memo(function BranchToolbar({
       {!showGitControls ? null : !showBranchControls ? (
         startsNewWorktree ? (
           <span
-            className="min-w-0 flex-initial truncate px-1.75 @xl/composer-surface:ml-auto"
+            className="min-w-0 flex-initial px-1.75 @xl/composer-surface:ml-auto"
             data-composer-context-control
           >
             {plainProjectBaseBranch === ""

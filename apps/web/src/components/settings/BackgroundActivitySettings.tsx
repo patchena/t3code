@@ -23,7 +23,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Select, SelectItem, SelectPopup, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
@@ -34,7 +34,12 @@ import {
   resolveBackgroundActivityProfileOption,
 } from "./SettingsPanels.logic";
 import { IntervalSecondsField } from "./IntervalSecondsField";
-import { PolicyTooltip, SettingResetButton, SettingsRow } from "./settingsLayout";
+import {
+  PolicyTooltip,
+  SettingResetButton,
+  SettingsRow,
+  SettingsSelectTrigger,
+} from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<BackgroundActivityProfile, string> = {
@@ -155,13 +160,9 @@ function BackgroundActivityAdvancedDialog({
                   }
                 }}
               >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full sm:w-40"
-                  aria-label={gt("Shared background policy")}
-                >
+                <SettingsSelectTrigger aria-label={gt("Shared background policy")}>
                   <SelectValue>{m(BACKGROUND_ACTIVITY_PROFILE_LABELS[activeProfile])}</SelectValue>
-                </SelectTrigger>
+                </SettingsSelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   <SelectItem hideIndicator value="balanced">
                     {m(BACKGROUND_ACTIVITY_PROFILE_LABELS.balanced)}
@@ -430,11 +431,7 @@ export function BackgroundActivitySettingsRow() {
               }
             }}
           >
-            <SelectTrigger
-              size="sm"
-              className="w-full sm:w-40"
-              aria-label={gt("Background activity profile")}
-            >
+            <SettingsSelectTrigger aria-label={gt("Background activity profile")}>
               <SelectValue>
                 {(value: BackgroundActivityProfileOption | null) =>
                   value === null
@@ -442,7 +439,7 @@ export function BackgroundActivitySettingsRow() {
                     : m(BACKGROUND_ACTIVITY_PROFILE_OPTION_LABELS[value])
                 }
               </SelectValue>
-            </SelectTrigger>
+            </SettingsSelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
               <SelectItem hideIndicator value="balanced">
                 {m(BACKGROUND_ACTIVITY_PROFILE_LABELS.balanced)}

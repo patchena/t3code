@@ -194,7 +194,7 @@ export function SidebarUpdateCapsule({
               </span>
             </div>
           ) : onRestart ? (
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pointer-coarse:mb-4 pointer-coarse:gap-y-5">
               <span>
                 <T>This app</T>
               </span>
@@ -225,7 +225,7 @@ export function SidebarUpdateCapsule({
             </div>
           ))}
           {view.action !== null ? (
-            <div className="mt-1 flex justify-end gap-1">
+            <div className="mt-1 flex flex-wrap justify-end gap-1 pointer-coarse:mt-4 pointer-coarse:gap-y-5">
               <Button size="xs" variant="outline" onClick={runAction}>
                 {actionLabel}
               </Button>

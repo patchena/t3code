@@ -15,6 +15,7 @@ const selectTriggerVariants = cva(
     defaultVariants: {
       size: "default",
       variant: "default",
+      wrapValue: false,
     },
     variants: {
       variant: {
@@ -28,10 +29,17 @@ const selectTriggerVariants = cva(
           "h-7 gap-1 rounded-md px-[calc(--spacing(2)-1px)] text-xs before:rounded-[calc(var(--radius-md)-1px)] [&_svg:not([class*='size-'])]:size-3.5",
         default: "min-h-9 px-[calc(--spacing(3)-1px)] sm:min-h-8",
         lg: "min-h-10 px-[calc(--spacing(3)-1px)] sm:min-h-9",
-        sm: "min-h-8 gap-1.5 px-[calc(--spacing(2.5)-1px)] sm:min-h-7",
+        sm: "min-h-8 gap-1.5 px-[calc(--spacing(2.5)-1px)] py-0.5 sm:min-h-7",
         xs: "h-7 gap-1 rounded-md px-[calc(--spacing(2)-1px)] text-sm before:rounded-[calc(var(--radius-md)-1px)] sm:h-6 sm:text-xs [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
       },
+      wrapValue: {
+        true: "[&>[data-slot=select-value]]:whitespace-normal",
+        false: "",
+      },
     },
+    compoundVariants: [
+      { size: "xs", wrapValue: true, className: "h-auto min-h-7 sm:h-auto sm:min-h-6" },
+    ],
   },
 );
 
@@ -39,6 +47,7 @@ function SelectTrigger({
   className,
   size = "default",
   variant = "default",
+  wrapValue = false,
   children,
   icon,
   ...props
@@ -46,7 +55,7 @@ function SelectTrigger({
   VariantProps<typeof selectTriggerVariants> & { icon?: React.ReactNode }) {
   return (
     <SelectPrimitive.Trigger
-      className={cn(selectTriggerVariants({ size, variant }), className)}
+      className={cn(selectTriggerVariants({ size, variant, wrapValue }), className)}
       data-slot="select-trigger"
       {...props}
     >

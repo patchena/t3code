@@ -114,6 +114,7 @@ import {
   SettingsPageContainer,
   SettingsRow,
   SettingsSection,
+  SettingsSelectTrigger,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
@@ -400,13 +401,12 @@ function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
             onValueChange={selectViewport}
             disabled={disabled}
           >
-            <SelectTrigger
-              size="sm"
-              className="w-full min-w-0 sm:w-44"
+            <SettingsSelectTrigger
+              className="min-w-0 sm:min-w-44"
               aria-label={gt("Default browser viewport")}
             >
               <SelectValue>{viewportSelectLabel(viewport, m)}</SelectValue>
-            </SelectTrigger>
+            </SettingsSelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
               <SelectItem value={FILL_VALUE}>
                 <T>Fill panel</T>
@@ -581,13 +581,9 @@ function BrowserAppearanceSetting({ disabled }: { readonly disabled: boolean }) 
             }
           }}
         >
-          <SelectTrigger
-            size="sm"
-            className="w-full sm:w-40"
-            aria-label={gt("Default browser appearance")}
-          >
+          <SettingsSelectTrigger aria-label={gt("Default browser appearance")}>
             <SelectValue>{m(APPEARANCE_LABELS[appearance])}</SelectValue>
-          </SelectTrigger>
+          </SettingsSelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {Object.entries(APPEARANCE_LABELS).map(([value, label]) => (
               <SelectItem hideIndicator key={value} value={value}>
@@ -734,9 +730,9 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) 
             }
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Open links in")}>
+          <SettingsSelectTrigger aria-label={gt("Open links in")}>
             <SelectValue>{m(LINK_TARGET_LABELS[linkTarget])}</SelectValue>
-          </SelectTrigger>
+          </SettingsSelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {(Object.keys(LINK_TARGET_LABELS) as ReadonlyArray<BrowserLinkTarget>).map((target) => (
               <SelectItem hideIndicator key={target} value={target}>
@@ -797,9 +793,9 @@ function BrowserSearchEngineSetting() {
               }
             }}
           >
-            <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Search engine")}>
+            <SettingsSelectTrigger aria-label={gt("Search engine")}>
               <SelectValue>{m(SEARCH_ENGINE_LABELS[engine])}</SelectValue>
-            </SelectTrigger>
+            </SettingsSelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
               {BrowserSearchEngine.literals.map((literal) => (
                 <SelectItem hideIndicator key={literal} value={literal}>

@@ -40,8 +40,7 @@ export function PreviewFileNotShown({
             from <Var>{host}</Var> was downloaded instead.
           </T>
         </p>
-        <div className="mt-auto flex items-center gap-2 pt-8">
-          <div className="flex-1" />
+        <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pointer-coarse:gap-y-4 pt-8">
           <Button type="button" variant="outline" size="sm" onClick={onOpen}>
             <T>Open in browser</T>
           </Button>
@@ -108,7 +107,7 @@ export function PreviewUnreachable({ url, code, description, onReload, move }: P
           {errorLabel}
         </div>
 
-        <div className="mt-auto flex items-center gap-2 pt-8">
+        <div className="mt-auto flex flex-wrap items-center gap-2 pointer-coarse:gap-y-4 pt-8">
           <Button
             type="button"
             variant="outline"
@@ -117,13 +116,23 @@ export function PreviewUnreachable({ url, code, description, onReload, move }: P
           >
             {showDetails ? gt("Hide details") : gt("Details")}
           </Button>
-          <div className="flex-1" />
           {move ? (
-            <Button type="button" variant="outline" size="sm" onClick={move.onMove}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="ms-auto"
+              onClick={move.onMove}
+            >
               {move.label}
             </Button>
           ) : null}
-          <Button type="button" size="sm" onClick={onReload}>
+          <Button
+            type="button"
+            size="sm"
+            className={move ? undefined : "ms-auto"}
+            onClick={onReload}
+          >
             <T>Reload</T>
           </Button>
         </div>

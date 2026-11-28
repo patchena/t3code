@@ -917,7 +917,7 @@ function ProjectsSection({
       {reviewing && canWrite ? (
         // The negative margin lines the list's checkboxes up with the one above it.
         <fieldset className="-mx-1.5 mt-1 min-w-0" disabled={isImporting}>
-          <div className="flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 text-xs text-muted-foreground">
             <span role="status">
               {gt(
                 "{selected, plural, one {{selected} of {total} selected} other {{selected} of {total} selected}}",
@@ -927,7 +927,7 @@ function ProjectsSection({
                 },
               )}
             </span>
-            <div className="flex items-center gap-1">
+            <div className="ms-auto flex flex-wrap items-center justify-end gap-1 pointer-coarse:gap-y-5">
               <Button
                 variant="ghost"
                 size="xs"
@@ -997,8 +997,8 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
           </CollapsibleTrigger>
         </div>
         <CollapsiblePanel>
-          <div className="flex items-center gap-8 pt-2 pb-3 pl-8">
-            <ol className="min-w-0 flex-1 space-y-5">
+          <div className="flex flex-wrap items-center gap-x-8 gap-y-4 pt-2 pb-3 pl-8">
+            <ol className="min-w-0 flex-[1_1_14rem] space-y-5">
               <PhoneStep step={1}>
                 <p className="text-sm text-foreground">
                   <T>Scan with your phone to get the app.</T>

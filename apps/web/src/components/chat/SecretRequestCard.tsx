@@ -180,7 +180,7 @@ function PendingSecretRequestForm(props: {
     />
   );
   const saveButton = (
-    <Button type="submit" disabled={submitting || !canSave}>
+    <Button type="submit" className="ms-auto" disabled={submitting || !canSave}>
       <T>Save securely</T>
     </Button>
   );
@@ -188,7 +188,7 @@ function PendingSecretRequestForm(props: {
   return (
     <form
       data-v2-item-type={item.type}
-      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4 pointer-coarse:gap-4"
       onSubmit={onSubmit}
       autoComplete="off"
       // On click, not pointerdown: the mousedown that follows a pointerdown
@@ -235,7 +235,7 @@ function PendingSecretRequestForm(props: {
       {multiple ? (
         <div className="flex min-w-0 flex-col gap-2.5">{inputs.map(field)}</div>
       ) : (
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 pointer-coarse:gap-y-4">
           {sources.length > 0 ? (
             <SecretSourceSelect
               value={source?.id ?? null}
@@ -248,7 +248,7 @@ function PendingSecretRequestForm(props: {
               }}
             />
           ) : null}
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-[1_1_8rem]">
             {source === null ? (
               inputs.map(field)
             ) : (
@@ -279,7 +279,7 @@ function PendingSecretRequestForm(props: {
           {error}
         </p>
       ) : null}
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 pointer-coarse:gap-y-5">
         <p
           id={privacyId}
           className="flex min-w-0 grow basis-52 items-center gap-1.5 text-xs text-muted-foreground"
@@ -287,7 +287,7 @@ function PendingSecretRequestForm(props: {
           <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden />
           {secretRequestPrivacyNote(item, messages)}
         </p>
-        <div className="ms-auto flex shrink-0 items-center gap-2">
+        <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 pointer-coarse:gap-y-4">
           <Button
             type="button"
             size="xs"

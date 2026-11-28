@@ -21,6 +21,7 @@ import {
 import { cn } from "../../lib/utils";
 import { WorkspacePageContainer, type WorkspacePageWidth } from "../WorkspacePageContainer";
 import { Button } from "../ui/button";
+import { SelectTrigger } from "~/components/ui/select";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeSentence } from "./SettingsScopeSentence";
@@ -188,6 +189,20 @@ export function SettingsSearchTarget({
 // Settings pickers reuse composer controls but match the bordered selects beside them.
 export const SETTINGS_PICKER_TRIGGER_CLASSNAME =
   "min-w-0 max-w-none shrink-0 border-input bg-background font-normal text-foreground shadow-xs/5 hover:bg-accent/50 dark:bg-input/32 [&_svg[data-composer-control-chevron]]:stroke-[1.75] [&_svg[data-composer-control-chevron]]:opacity-70";
+
+export function SettingsSelectTrigger({
+  className,
+  ...props
+}: ComponentPropsWithoutRef<typeof SelectTrigger>) {
+  return (
+    <SelectTrigger
+      size="sm"
+      wrapValue
+      className={cn("w-full sm:w-auto sm:min-w-40 sm:max-w-72", className)}
+      {...props}
+    />
+  );
+}
 
 export function PolicyTooltip({ children }: { readonly children: string }) {
   const gt = useGT();

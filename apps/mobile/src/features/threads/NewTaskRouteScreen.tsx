@@ -127,7 +127,6 @@ function deriveProjectEmptyState(
 
 function NewTaskHeader(props: {
   readonly title: string;
-  readonly subtitle: string | null;
   readonly canAddProject: boolean;
   readonly searchText: string;
   readonly onSearchTextChange: (text: string) => void;
@@ -142,7 +141,6 @@ function NewTaskHeader(props: {
     <>
       <AppBar
         title={props.title}
-        subtitle={props.subtitle ?? undefined}
         hideBottomBorder
         onBack={goBack}
         actions={
@@ -185,7 +183,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const routeDraftId = Array.isArray(route.params?.draftId)
     ? route.params.draftId[0]
     : route.params?.draftId;
-  const incomingShareSubtitle = incomingShare
+  const incomingShareHint = incomingShare
     ? incomingShare.attachments.length === 0
       ? gt("Choose a project for what you shared")
       : incomingShare.attachments.length === 1
@@ -367,7 +365,6 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     <View collapsable={false} className="flex-1 bg-sheet">
       <NewTaskHeader
         title={screenTitle}
-        subtitle={incomingShareSubtitle}
         canAddProject={catalogState.hasReadyEnvironment}
         searchText={searchText}
         onSearchTextChange={setSearchText}
@@ -390,6 +387,11 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               : {}),
           }}
         >
+          {incomingShareHint ? (
+            <Text className="px-1 text-sm leading-snug text-foreground-muted">
+              {incomingShareHint}
+            </Text>
+          ) : null}
           {scratchOption !== null && listScopes.length > 0 ? (
             Platform.OS === "android" ? (
               <View collapsable={false} className="overflow-hidden rounded-[28px] bg-grouped-card">
@@ -433,7 +435,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     <Text className="text-base font-t3-bold leading-snug">
                       <T>No project</T>
                     </Text>
-                    <Text className="text-xs leading-snug text-foreground-muted" numberOfLines={1}>
+                    <Text className="text-xs leading-snug text-foreground-muted">
                       <T>Start a task without a project</T>
                     </Text>
                   </View>

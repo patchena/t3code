@@ -68,7 +68,7 @@ export function CommandPaletteContent({
   return (
     <div className="contents" data-testid={testId}>
       <Command {...commandProps}>
-        <div className="relative">
+        <div className="flex items-center [&>:first-child]:min-w-0 [&>:first-child]:flex-1">
           <CommandInput
             autoFocus={false}
             {...inputProps}

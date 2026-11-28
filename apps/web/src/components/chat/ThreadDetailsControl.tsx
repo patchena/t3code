@@ -95,13 +95,7 @@ export function ThreadDetailsControl({
   });
   if (!panel) {
     return (
-      <Button
-        {...props}
-        render={render}
-        size={multiline ? "sm-multiline" : size}
-        variant={variant}
-        className={className}
-      >
+      <Button {...props} render={render} size={size} variant={variant} className={className}>
         {children}
       </Button>
     );
