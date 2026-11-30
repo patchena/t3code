@@ -8,6 +8,8 @@ import * as Path from "effect/Path";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
+// Git's own removal and the checks that mirror it share one bound.
+export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * git-annex replaces a linked worktree's `.git` file with a symlink to its admin
@@ -60,41 +62,59 @@ export const registeredWorktreeAdminDirectory = Effect.fn(
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const windows = yield* HostProcess.isWindows;
-  const gitPath = (cwd: string, args: ReadonlyArray<string>) =>
+  const gitPath = (cwd: string, arg: string) =>
     input
-      .execute({ operation: input.operation, cwd, args })
-      .pipe(Effect.map((result) => path.resolve(cwd, result.stdout.trim())));
-  // Only Windows paths ignore case; elsewhere two repositories may differ only by case.
-  const samePath = (left: string, right: string) =>
-    Effect.all([fileSystem.realPath(left), fileSystem.realPath(right)]).pipe(
-      Effect.map(([a, b]) => (windows ? a.toLowerCase() === b.toLowerCase() : a === b)),
-      Effect.orElseSucceed(() => false),
-    );
+      .execute({
+        operation: input.operation,
+        cwd,
+        args: ["rev-parse", "--path-format=absolute", arg],
+        timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
+      })
+      .pipe(Effect.map((result) => path.normalize(result.stdout.replace(/\r?\n$/, ""))));
+  const samePath = (yield* HostProcess.isWindows)
+    ? (left: string, right: string) =>
+        Effect.all([fileSystem.realPath(left), fileSystem.realPath(right)]).pipe(
+          Effect.map(([a, b]) => a.toLowerCase() === b.toLowerCase()),
+          Effect.orElseSucceed(() => false),
+        )
+    : (left: string, right: string) =>
+        Effect.all([fileSystem.stat(left), fileSystem.stat(right)]).pipe(
+          Effect.map(
+            ([a, b]) =>
+              a.dev === b.dev &&
+              Option.isSome(a.ino) &&
+              a.ino.value === Option.getOrUndefined(b.ino),
+          ),
+          Effect.orElseSucceed(() => false),
+        );
   const worktree = yield* Effect.all([
-    gitPath(input.worktreePath, ["rev-parse", "--absolute-git-dir"]),
-    gitPath(input.worktreePath, ["rev-parse", "--git-common-dir"]),
+    gitPath(input.worktreePath, "--absolute-git-dir"),
+    gitPath(input.worktreePath, "--git-common-dir"),
   ]).pipe(Effect.option);
   if (Option.isNone(worktree)) return null;
   const [adminDir, worktreeCommonDir] = worktree.value;
-  const commonDir = yield* gitPath(input.cwd, ["rev-parse", "--git-common-dir"]);
+  const commonDir = yield* gitPath(input.cwd, "--git-common-dir");
   const pointsBack = yield* fileSystem.readFileString(path.join(adminDir, "gitdir")).pipe(
-    Effect.flatMap((gitdir) =>
-      samePath(path.resolve(adminDir, gitdir.trim()), path.join(input.worktreePath, ".git")),
-    ),
+    Effect.flatMap((gitdir) => {
+      const backlink = path.resolve(adminDir, gitdir.replace(/\r?\n$/, ""));
+      return path.basename(backlink) === ".git"
+        ? samePath(path.dirname(backlink), input.worktreePath)
+        : Effect.succeed(false);
+    }),
     Effect.orElseSucceed(() => false),
   );
   return pointsBack &&
     (yield* samePath(worktreeCommonDir, commonDir)) &&
     (yield* samePath(path.dirname(adminDir), path.join(commonDir, "worktrees")))
-    ? adminDir
+    ? { adminDir, commonDir }
     : null;
 });
 
 /**
- * Git for Windows before 2.54 follows NTFS junctions; newer Git leaves them behind.
- * On Windows, mirror Git's removal checks, then delete with Node's `rm`, which
- * unlinks junctions without following them. Git then removes the worktree metadata.
+ * Git drops a worktree's metadata even when it fails to delete the folder partway, leaving a
+ * folder no repository lists; Git for Windows before 2.54 also follows NTFS junctions. So mirror
+ * Git's removal checks, delete with Node's `rm`, which unlinks junctions without following them,
+ * and only then let Git remove the metadata.
  */
 export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorktree")(function* <
   A,
@@ -106,11 +126,14 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly worktreePath: string;
   readonly force: boolean;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
-  readonly run: (args: ReadonlyArray<string>) => Effect.Effect<A, E, R>;
+  readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const worktreePath = input.worktreePath;
+  // Deleting through a symlink would only unlink the alias and leave the checkout.
+  const worktreePath = yield* fileSystem
+    .realPath(input.worktreePath)
+    .pipe(Effect.orElseSucceed(() => input.worktreePath));
   const gitFile = path.join(worktreePath, ".git");
   // Git refuses to remove a worktree with untracked files unless forced, but
   // its check honors `status.showUntrackedFiles=no` and would delete them.
@@ -148,21 +171,22 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       Effect.mapError((cause) => refuse(`failed to replace '${gitFile}'`, cause)),
     );
   }
-  const linked =
-    (yield* HostProcess.isWindows) &&
-    (yield* fileSystem.stat(gitFile).pipe(
-      Effect.map((info) => info.type === "File"),
-      Effect.orElseSucceed(() => false),
-    ));
+  const linked = yield* fileSystem.stat(gitFile).pipe(
+    Effect.map((info) => info.type === "File"),
+    Effect.orElseSucceed(() => false),
+  );
   if (!linked) {
-    return yield* input.run([
-      ...statusConfig,
-      "worktree",
-      "remove",
-      ...(input.force ? ["--force"] : []),
-      "--",
-      worktreePath,
-    ]);
+    return yield* input.run(
+      [
+        ...statusConfig,
+        "worktree",
+        "remove",
+        ...(input.force ? ["--force"] : []),
+        "--",
+        worktreePath,
+      ],
+      input.cwd,
+    );
   }
 
   const gitOutput = (cwd: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
@@ -172,17 +196,19 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
         cwd,
         args,
         maxOutputBytes: INDEX_LIST_MAX_BYTES,
+        timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
         ...(env === undefined ? {} : { env }),
       })
       .pipe(Effect.map((result) => result.stdout));
   const notAWorktree = refuse(`'${worktreePath}' is not a working tree`);
-  const adminDir = yield* registeredWorktreeAdminDirectory({
+  const registered = yield* registeredWorktreeAdminDirectory({
     operation: input.operation,
     cwd: input.cwd,
     worktreePath,
     execute: input.execute,
   });
-  if (adminDir === null) return yield* notAWorktree;
+  if (registered === null) return yield* notAWorktree;
+  const { adminDir, commonDir } = registered;
   // Git counts the file's existence as a lock. T3 passes at most one
   // `--force`, which never removes a locked worktree. Anything but a
   // confirmed absence refuses.
@@ -231,15 +257,38 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       );
   }
 
-  // A file held open can stop the delete partway. Putting `.git` back, when
-  // that works, leaves a worktree that a retry can remove.
+  // A file held open can stop the delete partway, so `.git` goes last and a retry still
+  // finds the worktree. Node's recursive `rm` reports the first error while sibling
+  // deletes still run, so `.git` must not be among them.
   const gitFileContents = yield* fileSystem
     .readFileString(gitFile)
     .pipe(Effect.mapError(() => notAWorktree));
+  const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
+  for (const name of yield* fileSystem
+    .readDirectory(worktreePath)
+    .pipe(Effect.mapError(failedToDelete))) {
+    if (name === ".git") continue;
+    yield* fileSystem
+      .remove(path.join(worktreePath, name), { recursive: true })
+      .pipe(Effect.mapError(failedToDelete));
+  }
+  yield* fileSystem.remove(gitFile).pipe(Effect.mapError(failedToDelete));
   yield* fileSystem.remove(worktreePath, { recursive: true }).pipe(
     Effect.tapError(() => fileSystem.writeFileString(gitFile, gitFileContents).pipe(Effect.ignore)),
-    Effect.mapError((cause) => refuse(`failed to delete '${worktreePath}'`, cause)),
+    Effect.mapError(failedToDelete),
   );
-  // The folder is gone, so Git only drops the worktree's metadata.
-  return yield* input.run(["worktree", "remove", "--force", "--force", "--", worktreePath]);
+  // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
+  // have been inside it; the common Git directory survives, and is named explicitly
+  // because `safe.bareRepository=explicit` refuses to discover it.
+  return yield* input.run(
+    [
+      `--git-dir=${commonDir}`,
+      "worktree",
+      "remove",
+      ...(input.force ? ["--force"] : []),
+      "--",
+      worktreePath,
+    ],
+    commonDir,
+  );
 }, Effect.scoped);
