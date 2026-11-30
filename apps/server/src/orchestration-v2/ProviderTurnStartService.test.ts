@@ -2257,6 +2257,9 @@ effectIt.effect(
       // A project in a subfolder still keeps its worktrees at the main checkout.
       const workspaceRoot = path.join(main, "packages", "app");
       yield* fileSystem.makeDirectory(workspaceRoot, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(workspaceRoot, "README.md"), "App project\n");
+      yield* git(main, ["add", "packages/app/README.md"]);
+      yield* git(main, ["commit", "-m", "track app project"]);
       const { worktree } = yield* driver.createWorktree(
         { cwd: workspaceRoot, refName: "main", newRefName: "feature/restore", path: null },
         { worktreesDirectory: ".claude/worktrees" },
