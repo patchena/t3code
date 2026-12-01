@@ -37,4 +37,4 @@ Nach einem lokalen Netzwechsel ist der öffentliche Endpunkt innerhalb von etwa 
 
 - `vp test run apps/server/src/cloud/ConnectReachability.test.ts`, `vp run typecheck`, `vp run check:changed`.
 - Real auf „spirit“: Mullvad aus/an und Fiber ab/an; öffentlicher Endpunkt `/.well-known/t3/environment` antwortet jeweils innerhalb von 15 s mit 200; ohne Netzwechsel keine Neustarts im `relay-client.ndjson`.
-- Danach den lokalen Notbehelf in `~/.local/share/t3code/mullvad_tunnel.py` (Funktion `uplink` und Neustartzweig in `main`) entfernen; die Split-Tunnel-Ausnahme bleibt.
+- Danach im Repo `t3code-patcher` aus `connect.py` den Neustart nach Netzwechsel (Routenüberwachung, `restart`, Routenstand) entfernen; die Split-Tunnel-Ausnahme bleibt.
