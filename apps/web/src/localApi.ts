@@ -8,15 +8,19 @@ import { msg } from "gt-react";
 
 import { isWebUrl } from "./browser/webUrl";
 import { requestConfirmDialog } from "./confirmDialog";
-import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallback";
+import {
+  dismissContextMenu,
+  isContextMenuFallbackOpen,
+  showContextMenuFallback,
+} from "./contextMenuFallback";
 import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";
 import { m } from "./i18n/messages";
 
 let cachedApi: LocalApi | undefined;
-let openContextMenus = 0;
+let openNativeContextMenus = 0;
 
 export function isContextMenuOpen(): boolean {
-  return openContextMenus > 0;
+  return openNativeContextMenus > 0 || isContextMenuFallbackOpen();
 }
 
 export function createLocalApi(): LocalApi {
@@ -59,13 +63,13 @@ export function createLocalApi(): LocalApi {
         position?: { x: number; y: number },
         source?: ContextMenuSource,
       ): Promise<T | null> => {
-        openContextMenus += 1;
+        const bridge = window.desktopBridge;
+        if (!bridge) return showContextMenuFallback(items, position, source);
+        openNativeContextMenus += 1;
         try {
-          return await (window.desktopBridge
-            ? (window.desktopBridge.showContextMenu(items, position, source) as Promise<T | null>)
-            : showContextMenuFallback(items, position, source));
+          return await (bridge.showContextMenu(items, position, source) as Promise<T | null>);
         } finally {
-          openContextMenus -= 1;
+          openNativeContextMenus -= 1;
         }
       },
       // Unlike native menus, the DOM fallback needs dismissal when underlying state disappears.

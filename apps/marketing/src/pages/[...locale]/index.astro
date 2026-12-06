@@ -50,10 +50,10 @@ const mobileEndorsementRows = [
 
     <div class="hero-float" aria-hidden="true">
       {[
-        { icon: "/harnesses/opencode-dark.svg", cls: "hf-opencode" },
-        { icon: "/harnesses/antigravity.svg", cls: "hf-antigravity" },
-        { icon: "/harnesses/claude-ai-icon.svg", cls: "hf-claude" },
-        { icon: "/harnesses/openai_dark.svg", cls: "hf-codex" },
+        { key: "opencode", icon: "/harnesses/opencode-dark.svg", cls: "hf-opencode" },
+        { key: "antigravity", icon: "/harnesses/antigravity.svg", cls: "hf-antigravity" },
+        { key: "claude", icon: "/harnesses/claude-ai-icon.svg", cls: "hf-claude" },
+        { key: "codex", icon: "/harnesses/openai_dark.svg", cls: "hf-codex" },
       ].map((m) => (
         <span class:list={["hero-float-mark", m.cls]}>
           <span class="hero-float-card"><img src={m.icon} alt="" /></span>
@@ -106,8 +106,8 @@ const mobileEndorsementRows = [
 
       <div class="hero-float-low" aria-hidden="true">
         {[
-          { icon: "/harnesses/grok-dark.svg", cls: "hf-grok" },
-          { icon: "/harnesses/cursor_light.svg", cls: "hf-cursor" },
+          { key: "grok", icon: "/harnesses/grok-build-light.svg", cls: "hf-grok" },
+          { key: "muse", icon: "/harnesses/meta.svg", cls: "hf-muse" },
         ].map((m) => (
           <span class:list={["hero-float-mark", m.cls]}>
             <span class="hero-float-card"><img src={m.icon} alt="" /></span>
@@ -256,17 +256,17 @@ const mobileEndorsementRows = [
           </div>
         </div>
         <div class="harness">
-          <div class="harness-mark"><img src="/harnesses/cursor_light.svg" alt="" /></div>
+          <div class="harness-mark"><img src="/harnesses/grok-build-light.svg" alt="" /></div>
           <div class="harness-meta">
-            <div class="harness-name">Cursor</div>
+            <div class="harness-name">Grok Build</div>
             <div class="harness-tag">@cursor/sdk</div>
           </div>
         </div>
         <div class="harness">
-          <div class="harness-mark"><img src="/harnesses/grok-dark.svg" alt="" /></div>
+          <div class="harness-mark"><img src="/harnesses/meta.svg" alt="" /></div>
           <div class="harness-meta">
-            <div class="harness-name">Grok CLI</div>
-            <div class="harness-tag">grok login</div>
+            <div class="harness-name">Muse Code</div>
+            <div class="harness-tag">muse login</div>
           </div>
         </div>
         <div class="harness">
@@ -435,7 +435,8 @@ const mobileEndorsementRows = [
       return assets.find((a) => a.name.endsWith("-arm64.dmg"))?.browser_download_url ?? null;
     }
     if (platform.os === "linux") {
-      return assets.find((a) => a.name.endsWith("-x86_64.AppImage"))?.browser_download_url ?? null;
+      const suffix = platform.arch === "arm64" ? "-arm64.AppImage" : "-x86_64.AppImage";
+      return assets.find((a) => a.name.endsWith(suffix))?.browser_download_url ?? null;
     }
     return null;
   }
@@ -724,7 +725,7 @@ const mobileEndorsementRows = [
   .hf-claude   { --x: max(-560px, -38vw); --y: 128px; --s: 96px; --rot: -8deg; --depth: 1.2; --d: 380ms; --fx: -160px; --fy: -40px; }
   .hf-codex    { --x: min(560px, 38vw); --y: 128px; --s: 96px; --rot: 7deg; --depth: 1.2; --d: 460ms; --fx: 160px; --fy: -40px; }
   .hf-grok     { --x: max(-440px, -30vw); --rot: 4deg; --d: 540ms; --fx: -120px; }
-  .hf-cursor   { --x: min(440px, 30vw); --rot: -5deg; --d: 700ms; --fx: 120px; }
+  .hf-muse     { --x: min(440px, 30vw); --rot: -5deg; --d: 700ms; --fx: 120px; }
   .hero-float-low .hero-float-mark { bottom: var(--gap); }
 
   @media (prefers-reduced-motion: reduce) {
@@ -761,7 +762,7 @@ const mobileEndorsementRows = [
     .hf-codex       { --x: 37vw; --y: 44px; --s: 64px; --rot: 8deg; }
     .hero-float-low { --s: 64px; --gap: 44px; }
     .hf-grok     { --x: -36vw; --rot: -6deg; }
-    .hf-cursor   { --x: 36vw; --rot: 7deg; }
+    .hf-muse     { --x: 36vw; --rot: 7deg; }
   }
 
   @media (max-width: 480px) {
@@ -1239,6 +1240,12 @@ const mobileEndorsementRows = [
     margin-bottom: 24px;
   }
 
+  @media (max-width: 1180px) {
+    .harness-grid { grid-template-columns: repeat(3, 1fr); }
+    .harness:nth-child(3n) { border-right: 0; }
+    .harness:nth-child(-n+3) { border-bottom: 1px solid var(--border); }
+  }
+
   @media (max-width: 960px) {
     .hero-preview {
       width: min(860px, calc(100vw - 24px));
@@ -1249,6 +1256,8 @@ const mobileEndorsementRows = [
     .harness { border-right: 0; border-bottom: 1px solid var(--border); }
     .harness:nth-child(odd) { border-right: 1px solid var(--border); }
     .harness:nth-child(even) { border-right: 0; }
+    .harness:last-child:nth-child(odd) { grid-column: 1 / -1; border-right: 0; }
+    .harness:last-child, .harness:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
     .git-inner { grid-template-columns: 1fr; gap: 40px; }
     .open-grid { grid-template-columns: 1fr; }
   }

@@ -114,7 +114,7 @@ export function PreviewUnreachable({ url, code, description, onReload, move }: P
             size="sm"
             onClick={() => setShowDetails((value) => !value)}
           >
-            {showDetails ? gt("Hide details") : gt("Details")}
+            {showDetails ? gt`Hide details` : gt`Details`}
           </Button>
           {move ? (
             <Button

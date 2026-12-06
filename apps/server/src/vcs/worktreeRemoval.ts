@@ -67,10 +67,10 @@ export const registeredWorktreeAdminDirectory = Effect.fn(
       .execute({
         operation: input.operation,
         cwd,
-        args: ["rev-parse", "--path-format=absolute", arg],
+        args: ["rev-parse", arg],
         timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS,
       })
-      .pipe(Effect.map((result) => path.normalize(result.stdout.replace(/\r?\n$/, ""))));
+      .pipe(Effect.map((result) => path.resolve(cwd, result.stdout.replace(/\r?\n$/, ""))));
   const samePath = (yield* HostProcess.isWindows)
     ? (left: string, right: string) =>
         Effect.all([fileSystem.realPath(left), fileSystem.realPath(right)]).pipe(
@@ -87,13 +87,16 @@ export const registeredWorktreeAdminDirectory = Effect.fn(
           ),
           Effect.orElseSucceed(() => false),
         );
-  const worktree = yield* Effect.all([
-    gitPath(input.worktreePath, "--absolute-git-dir"),
-    gitPath(input.worktreePath, "--git-common-dir"),
-  ]).pipe(Effect.option);
-  if (Option.isNone(worktree)) return null;
-  const [adminDir, worktreeCommonDir] = worktree.value;
-  const commonDir = yield* gitPath(input.cwd, "--git-common-dir");
+  const worktreeGitDir = yield* gitPath(input.worktreePath, "--absolute-git-dir").pipe(
+    Effect.option,
+  );
+  if (Option.isNone(worktreeGitDir)) return null;
+  const adminDir = worktreeGitDir.value;
+  const commonDir = yield* gitPath(input.worktreePath, "--git-common-dir");
+  if (!(yield* samePath(input.cwd, commonDir))) {
+    const cwdCommonDir = yield* gitPath(input.cwd, "--git-common-dir");
+    if (!(yield* samePath(cwdCommonDir, commonDir))) return null;
+  }
   const pointsBack = yield* fileSystem.readFileString(path.join(adminDir, "gitdir")).pipe(
     Effect.flatMap((gitdir) => {
       const backlink = path.resolve(adminDir, gitdir.replace(/\r?\n$/, ""));
@@ -103,9 +106,7 @@ export const registeredWorktreeAdminDirectory = Effect.fn(
     }),
     Effect.orElseSucceed(() => false),
   );
-  return pointsBack &&
-    (yield* samePath(worktreeCommonDir, commonDir)) &&
-    (yield* samePath(path.dirname(adminDir), path.join(commonDir, "worktrees")))
+  return pointsBack && (yield* samePath(path.dirname(adminDir), path.join(commonDir, "worktrees")))
     ? { adminDir, commonDir }
     : null;
 });

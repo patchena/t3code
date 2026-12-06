@@ -4,8 +4,8 @@ import { msg } from "gt-react";
 
 import {
   getDesktopUpdateActionError,
+  getDesktopUpdateDownloadedVersion,
   installDesktopUpdate,
-  shouldToastDesktopUpdateActionResult,
 } from "~/components/desktopUpdate.logic";
 import { showDesktopUpdateDownloadedToast } from "~/components/desktopUpdate.toast";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -34,16 +34,14 @@ export async function downloadLocalUpdate(
           await installLocalUpdate(
             bridge,
             reportError,
-            result.state.downloadedVersion ?? undefined,
+            getDesktopUpdateDownloadedVersion(result.state) ?? undefined,
           );
         }
       } else {
         showDesktopUpdateDownloadedToast(bridge, result.state);
       }
     }
-    const actionError = shouldToastDesktopUpdateActionResult(result)
-      ? getDesktopUpdateActionError(result)
-      : null;
+    const actionError = getDesktopUpdateActionError(result);
     if (actionError) reportError(m(msg("Could not download update")), actionError);
     return result.completed;
   } catch (error) {
@@ -66,9 +64,7 @@ export async function installLocalUpdate(
       showDesktopUpdateDownloadedToast(bridge, result.state);
       return false;
     }
-    const actionError = shouldToastDesktopUpdateActionResult(result)
-      ? getDesktopUpdateActionError(result)
-      : null;
+    const actionError = getDesktopUpdateActionError(result);
     if (!actionError) return true;
     reportError(m(msg("Could not install update")), actionError);
     return false;

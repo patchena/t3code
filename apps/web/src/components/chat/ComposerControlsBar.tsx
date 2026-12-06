@@ -261,7 +261,7 @@ export function ComposerControlsBar(props: {
       className="h-auto min-h-7 min-w-0 shrink whitespace-normal py-0 text-start"
     >
       <CircleAlertIcon className="size-4" />
-      {providerSetupInstanceId ? gt("Open provider settings") : gt("No provider available")}
+      {providerSetupInstanceId ? gt`Open provider settings` : gt`No provider available`}
     </ComposerControl>
   ) : (
     <>
