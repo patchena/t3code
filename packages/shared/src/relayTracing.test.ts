@@ -10,7 +10,7 @@ import { FetchHttpClient } from "effect/http";
 import { vi } from "vite-plus/test";
 
 import {
-  layer,
+  layerExporter,
   nonInterferingTracer,
   RelayClientTracer,
   withLocalTracing,
@@ -112,7 +112,7 @@ it.effect.each([true, false])("filters relay exports at flush (%s)", (enabledAtF
     Effect.andThen(Effect.sync(() => (enabled = enabledAtFlush))),
     Layer.effectDiscard,
     Layer.provide(
-      layer(
+      layerExporter(
         { tracesUrl: "https://traces.example.com", tracesDataset: "relay", tracesToken: "token" },
         { serviceName: "t3code-test", runtime: "node", serviceInstanceId: "id", client: "test" },
         { isEnabled: () => enabled },

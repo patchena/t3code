@@ -163,7 +163,15 @@ function gatedTracer(delegate: Tracer.Tracer, isEnabled: () => boolean): Tracer.
   });
 }
 
-export function layer(
+export const layer = (
+  _config: RelayClientTracingConfig | null,
+  _resource: RelayClientTracingResource,
+  _options?: { readonly isEnabled?: () => boolean },
+): Layer.Layer<never, never, HttpClient.HttpClient> =>
+  Layer.succeed(RelayClientTracer, Option.none());
+
+/** @public */
+export function layerExporter(
   config: RelayClientTracingConfig | null,
   resource: RelayClientTracingResource,
   options?: { readonly isEnabled?: () => boolean },
