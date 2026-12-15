@@ -141,9 +141,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
               </AppText>
             ) : null}
           </View>
-          {inlineAction && action ? (
-            <View className="max-w-[45%] shrink self-center">{action}</View>
-          ) : null}
+          {inlineAction && action ? <View className="self-center">{action}</View> : null}
           {props.onExpandedChange ? (
             <Disclosure
               expanded={props.expanded === true}

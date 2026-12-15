@@ -3,8 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { act, render, stubGlobal } from "../../../test/render";
-import type { PatcherBridge, PatchState } from "~/state/patcher";
+import { render, stubGlobal } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
@@ -97,62 +96,6 @@ function setup(
   mocks.rows = rows;
 }
 
-describe("SidebarUpdatePill patcher", () => {
-  it("installs a ready patch before its thread is bound", async () => {
-    const label = "Patched update ready";
-    const install = "Install";
-    const openThread = "Open thread";
-    const update: DesktopUpdateState = {
-      ...nightlyUpdate([]),
-      status: "downloaded",
-      downloadedVersion: "0.0.50-nightly.2",
-    };
-    setup(update);
-    const state: PatchState = {
-      phase: "ready",
-      job: "patch-job",
-      version: update.downloadedVersion,
-      message: "",
-      threadLink: null,
-    };
-    const listeners = new Set<(state: PatchState) => void>();
-    const patcher: PatcherBridge = {
-      getState: async () => state,
-      onState: (listener) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      waitReady: async () => true,
-      cancel: async () => {},
-      retry: async () => true,
-    };
-    const installUpdate = vi.fn(async () => ({ accepted: true, completed: true, state: update }));
-    using _patcher = stubGlobal("t3codePatcher", patcher);
-    using _desktop = stubGlobal("desktopBridge", {
-      installUpdate,
-      onUpdateState: vi.fn(() => vi.fn()),
-    });
-    await using screen = await render(<SidebarUpdatePill />);
-    await using _reset = {
-      async [Symbol.asyncDispose]() {
-        await act(() => {
-          for (const listener of listeners) listener({ ...state, phase: "idle" });
-        });
-      },
-    };
-    await expect.element(screen.getByRole("button", { name: label, exact: true })).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Thread", exact: true }))
-      .not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: label, exact: true }));
-    await expect
-      .element(page.getByRole("button", { name: openThread, exact: true }))
-      .not.toBeInTheDocument();
-    await userEvent.click(page.getByRole("button", { name: install, exact: true }));
-    expect(installUpdate).toHaveBeenCalledExactlyOnceWith(update.downloadedVersion);
-  });
-});
-
 describe("SidebarUpdatePill update everything", () => {
   it("checks this app too when it has no update on offer", async () => {
     const upToDate: DesktopUpdateState = {
@@ -191,5 +134,26 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByText("Update 0 machines?")).not.toBeInTheDocument();
     await expect.element(page.getByRole("table")).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
+  });
+
+  it("still surfaces the update button for remote or provider updates when desktop updates are disabled", async () => {
+    const disabled: DesktopUpdateState = {
+      ...nightlyUpdate([]),
+      enabled: false,
+      status: "disabled",
+      availableVersion: null,
+      message: "Automatic updates on Linux require the AppImage or the .deb package.",
+    };
+    const checkForUpdate = vi.fn(async () => ({ checked: false, state: disabled }));
+    using _bridge = stubGlobal("desktopBridge", { checkForUpdate });
+    setup(disabled, { isElectron: true, hasUpdates: true });
+    await using screen = await render(<SidebarUpdatePill />);
+
+    const button = screen.getByRole("button", { name: "Update everything" });
+    await expect.element(button).toBeVisible();
+    await userEvent.click(button);
+
+    await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+    expect(checkForUpdate).not.toHaveBeenCalled();
   });
 });

@@ -438,7 +438,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     <Text className="text-base font-t3-bold leading-snug">
                       <T>No project</T>
                     </Text>
-                    <Text className="text-xs leading-snug text-foreground-muted">
+                    <Text className="text-xs leading-snug text-foreground-muted" numberOfLines={1}>
                       <T>Start a task without a project</T>
                     </Text>
                   </View>

@@ -28,10 +28,10 @@ export function FoldedSettingsSection({
   const searchTargetId = useSettingsSearchTargetId();
   const targetRef = useSettingsSearchTarget<HTMLElement>(id);
   // A search jump lands inside the fold, so open it before the scroll runs.
-  const [openedForTarget, setOpenedForTarget] = useState<string | null>(null);
-  if (searchTargetId === id && openedForTarget !== id) {
-    setOpenedForTarget(id);
-    if (!open) setOpen(true);
+  const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
+  if (seenSearchTargetId !== searchTargetId) {
+    setSeenSearchTargetId(searchTargetId);
+    if (searchTargetId === id && !open) setOpen(true);
   }
 
   if (headerPlacement === "outside") {
@@ -81,7 +81,7 @@ export function FoldedSettingsSection({
             />
             <span className="shrink-0 text-sm font-medium">{title}</span>
             {summary ? (
-              <span className="min-w-0 text-xs text-muted-foreground">{summary}</span>
+              <span className="min-w-0 truncate text-xs text-muted-foreground">{summary}</span>
             ) : null}
           </CollapsibleTrigger>
           {control ? (

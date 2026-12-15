@@ -433,3 +433,5 @@ export const none: OtelEnvironment = {
   metrics: OtelSignal.Unset(),
   logs: OtelSignal.Unset(),
 };
+
+export const disabled: OtelEnvironment = { ...none, disabled: true };

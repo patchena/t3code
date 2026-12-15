@@ -3,6 +3,7 @@ import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { findStepFromShortcut } from "~/keybindings";
 import { cn } from "~/lib/utils";
 import {
   formatThreadFindCount,
@@ -70,12 +71,13 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
     props.matchCount === 0 || props.status === "loading" || props.counting === true;
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (event.key === "Enter") {
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.shiftKey) props.onPrevious();
-      else props.onNext();
-    }
+    const step =
+      event.key === "Enter" ? (event.shiftKey ? -1 : 1) : findStepFromShortcut(event.nativeEvent);
+    if (step === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (step === -1) props.onPrevious();
+    else props.onNext();
   };
 
   return (
@@ -109,17 +111,20 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           <span aria-live="polite" className="sr-only">
             {announcement.text}
           </span>
-          {props.status === "error" ? null : (
-            <span
-              aria-hidden
-              className={cn(
-                "min-w-10 text-center text-xs tabular-nums",
-                noResults ? "text-destructive" : "text-muted-foreground",
-              )}
-            >
-              {label}
-            </span>
-          )}
+          <span
+            aria-hidden
+            className={cn(
+              "min-w-10 text-center text-xs tabular-nums",
+              noResults ? "text-destructive" : "text-muted-foreground",
+            )}
+          >
+            {label}
+          </span>
+          {props.status === "error" ? (
+            <Button size="xs" variant="ghost" onClick={props.onRetry}>
+              <T>Retry</T>
+            </Button>
+          ) : null}
           <Button
             size="icon-xs"
             variant="ghost"
@@ -148,16 +153,6 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           </Button>
         </InputGroupAddon>
       </InputGroup>
-      {props.status === "error" ? (
-        <div className="dropdown-glass mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl py-1 ps-3 pe-1 pointer-coarse:mt-2.5">
-          <span aria-hidden className="min-w-0 text-xs text-destructive">
-            {label}
-          </span>
-          <Button size="xs" variant="ghost" className="ms-auto" onClick={props.onRetry}>
-            <T>Retry</T>
-          </Button>
-        </div>
-      ) : null}
     </div>
   );
 }

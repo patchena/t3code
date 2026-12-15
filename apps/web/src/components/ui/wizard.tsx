@@ -5,7 +5,6 @@ import type { ComponentProps, ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { DialogPopup, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "./dialog";
-import { DIALOG_FOOTER_ACTIONS_CLASS } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "./scroll-area";
 
 export function WizardPopup({
@@ -53,7 +52,11 @@ export function WizardFooter({
   return (
     <DialogFooter variant="bare" className={leading ? "sm:justify-between" : undefined}>
       {leading}
-      {leading ? <div className={DIALOG_FOOTER_ACTIONS_CLASS}>{children}</div> : children}
+      {leading ? (
+        <div className="flex flex-col-reverse gap-2 sm:flex-row">{children}</div>
+      ) : (
+        children
+      )}
     </DialogFooter>
   );
 }
@@ -92,7 +95,7 @@ export function WizardSteps({
               onStepChange &&
                 "cursor-pointer hover:bg-card disabled:cursor-default disabled:hover:bg-transparent",
               index === currentStep &&
-                "bg-card text-foreground shadow-xs ring-1 ring-inset ring-black/5 hover:bg-card dark:shadow-none dark:ring-white/5",
+                "bg-card text-foreground shadow-xs ring-1 ring-inset ring-black/5 hover:bg-card dark:shadow-none dark:ring-white/5 forced-colors:bg-[Highlight]! forced-colors:text-[HighlightText]! forced-colors:forced-color-adjust-none forced-colors:[&_*]:text-[HighlightText]! forced-colors:[&_*]:bg-transparent!",
             )}
             aria-current={index === currentStep ? "step" : undefined}
             aria-label={
@@ -117,7 +120,7 @@ export function WizardSteps({
             </span>
             <span
               className={cn(
-                "min-w-0 text-sm font-medium hyphens-auto max-sm:hidden",
+                "min-w-0 truncate text-sm font-medium max-sm:hidden",
                 index === currentStep ? "text-foreground" : "text-muted-foreground",
               )}
             >
@@ -147,7 +150,7 @@ export function WizardPanel({
       data-slot="dialog-panel"
       className="flex min-h-0 min-w-0 flex-col bg-background/80 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5"
     >
-      <ScrollArea>
+      <ScrollArea observeContent>
         <div className={cn("px-6 py-5", className)}>
           <AnimatedHeight holdHeight={holdHeight}>{children}</AnimatedHeight>
         </div>

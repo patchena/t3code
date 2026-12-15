@@ -28,7 +28,7 @@ import {
   WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
 } from "../connection/runtime";
 import { environmentAtomList } from "./environmentAtomList";
-import { localEnvironmentIdAtom, primaryEnvironmentIdAtom } from "./primaryEnvironment";
+import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 
@@ -126,6 +126,7 @@ export const primaryServerProvidersAtom = Atom.make(
 /** Without a primary, global shortcuts follow unscoped Settings. */
 export function createShortcutKeybindingsAtom(input: {
   readonly primaryEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
+  readonly localEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
   readonly primaryConfigAtom: Atom.Atom<ServerConfig | null>;
   readonly environmentsAtom: Atom.Atom<
     ReadonlyMap<EnvironmentId, Pick<EnvironmentPresentation, "connection" | "serverConfig">>
@@ -137,8 +138,14 @@ export function createShortcutKeybindingsAtom(input: {
       // A primary stays authoritative while its config loads.
       return get(input.primaryConfigAtom)?.keybindings ?? null;
     }
-    const environments = [...get(input.environmentsAtom).values()];
-    return environments.find(isConnectedWithConfig)?.serverConfig?.keybindings ?? null;
+    const environments = get(input.environmentsAtom);
+    const localEnvironmentId = get(input.localEnvironmentIdAtom);
+    const local = localEnvironmentId === null ? undefined : environments.get(localEnvironmentId);
+    const source =
+      local !== undefined && isConnectedWithConfig(local)
+        ? local
+        : [...environments.values()].find(isConnectedWithConfig);
+    return source?.serverConfig?.keybindings ?? null;
   });
   return Atom.make((get): ServerConfig["keybindings"] =>
     mergeWithDefaultKeybindings(get(customAtom) ?? []),
@@ -170,6 +177,7 @@ const environmentConnectionsAtom = Atom.make((get) => {
 
 export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
   primaryEnvironmentIdAtom,
+  localEnvironmentIdAtom,
   primaryConfigAtom: primaryServerConfigAtom,
   environmentsAtom: environmentConnectionsAtom,
 }).pipe(Atom.withLabel("web-primary-server-keybindings"));
@@ -178,13 +186,7 @@ const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
 
 const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {
   const environmentId = get(localEnvironmentIdAtom);
-  if (environmentId !== null) return get(serverEnvironment.configValueAtom(environmentId));
-  for (const candidate of get(environmentCatalog.catalogValueAtom).entries.keys()) {
-    const config = get(serverEnvironment.configValueAtom(candidate));
-    if (config?.environmentThemes !== undefined && config.environmentThemes.length > 0)
-      return config;
-  }
-  return null;
+  return environmentId === null ? null : get(serverEnvironment.configValueAtom(environmentId));
 }).pipe(Atom.withLabel("web-theme-server-config"));
 
 /**

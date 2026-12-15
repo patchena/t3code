@@ -142,11 +142,14 @@ const SCAN_LIMIT_MESSAGE = msg(
 export function WelcomePage({
   environmentId,
   onDone,
+  onCancel,
   reviewProjects = false,
   setupInstanceId,
 }: {
   readonly environmentId: EnvironmentId;
   readonly onDone: (projectRef?: ScopedProjectRef) => void | Promise<void>;
+  // Leaves without importing or finishing setup, such as back to Settings.
+  readonly onCancel?: (() => void) | undefined;
   readonly reviewProjects?: boolean;
   // An agent to start setting up on arrival, such as from a chat banner's Set up button.
   readonly setupInstanceId?: ProviderInstanceId | undefined;
@@ -298,6 +301,19 @@ export function WelcomePage({
     projectImport.setSelectedKeys(new Set(selected.map((candidate) => candidate.key)));
     void projectImport.runImport(selected);
   };
+  const cancelable = onCancel !== undefined;
+  const cancel = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+    if (isImporting || holdPageRef.current) return;
+    onCancel?.();
+  });
+  // On window so popups and the sign-in terminal, which handle Escape on document, go first.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape anywhere on the page, including with nothing focused
+  useEffect(() => {
+    if (!cancelable) return;
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, [cancelable]);
 
   return (
     <SidebarInset
@@ -346,6 +362,11 @@ export function WelcomePage({
                 </span>
               )}
               <div className="flex items-center gap-3">
+                {onCancel === undefined ? null : (
+                  <InlineButton tone="muted" disabled={isImporting} onClick={onCancel}>
+                    <T context="verb, leaves without importing">Back</T>
+                  </InlineButton>
+                )}
                 {agentReady ? null : (
                   <InlineButton tone="muted" disabled={isImporting} onClick={start}>
                     <T>Start without an agent</T>
@@ -1090,7 +1111,7 @@ function ProjectsSection({
                 ? gt`${plural(
                     { count: selected.length },
                     {
-                      one: part`Import ${{ count: selected.length }} project and their threads`,
+                      one: part`Import ${{ count: selected.length }} project and its threads`,
                       other: part`Import ${{ count: selected.length }} projects and their threads`,
                     },
                   )}`
@@ -1126,7 +1147,7 @@ function ProjectsSection({
       {reviewing && canWrite ? (
         // The negative margin lines the list's checkboxes up with the one above it.
         <fieldset className="-mx-1.5 mt-1 min-w-0" disabled={isImporting}>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 text-xs text-muted-foreground">
+          <div className="flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground">
             <span role="status">
               {gt`${plural(
                 { selected: selected.length },
@@ -1136,7 +1157,7 @@ function ProjectsSection({
                 },
               )}`}
             </span>
-            <div className="ms-auto flex flex-wrap items-center justify-end gap-1 pointer-coarse:gap-y-5">
+            <div className="flex items-center gap-1">
               <Button
                 variant="ghost"
                 size="xs"
@@ -1149,7 +1170,7 @@ function ProjectsSection({
                 variant="ghost"
                 size="xs"
                 disabled={selected.length === 0}
-                onClick={() => setSelectedKeys(new Set())}
+                onClick={() => setSelectedKeys(new Set(), { optedOut: true })}
               >
                 <T>Select none</T>
               </Button>
@@ -1206,8 +1227,8 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
           </CollapsibleTrigger>
         </div>
         <CollapsiblePanel>
-          <div className="flex flex-wrap items-center gap-x-8 gap-y-4 pt-2 pb-3 pl-8">
-            <ol className="min-w-0 flex-[1_1_14rem] space-y-5">
+          <div className="flex items-center gap-8 pt-2 pb-3 pl-8">
+            <ol className="min-w-0 flex-1 space-y-5">
               <PhoneStep step={1}>
                 <p className="text-sm text-foreground">
                   <T>Scan with your phone to get the app.</T>

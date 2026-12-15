@@ -170,6 +170,15 @@ const sendFor = (
   });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService test", (it) => {
+  it.effect("rejects events in the application layer without starting a sender", () =>
+    Effect.gen(function* () {
+      const analytics = yield* AnalyticsService.AnalyticsService;
+      assert.isFalse(yield* analytics.record("test.disabled"));
+      assert.isFalse(yield* analytics.record("test.anonymous", {}, { anonymous: true }));
+      yield* analytics.flush;
+    }).pipe(Effect.provide(AnalyticsService.layer)),
+  );
+
   it.effect("waits for desktop shell consent and honors a late telemetry opt-out", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };

@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { DEFAULT_CLIENT_SETTINGS, DesktopSnapShotId } from "@t3tools/contracts";
+import { DesktopSnapShotId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -27,6 +27,7 @@ vi.mock("electron", async (importOriginal) => ({
         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
       },
     ]),
+    getDisplayMatching: vi.fn(() => ({ workAreaSize: { width: 1024, height: 1040 } })),
   },
 }));
 
@@ -40,6 +41,7 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -114,6 +116,7 @@ function makeFakeBrowserWindow() {
   const window = {
     close: vi.fn(),
     focus: vi.fn(),
+    getBackgroundColor: vi.fn(() => "#000000"),
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     isDestroyed: vi.fn(() => false),
@@ -170,13 +173,9 @@ function makeFakeBrowserWindow() {
   };
 }
 
-const layerDesktopClientSettingsWith = (startFullscreen: boolean | undefined) =>
-  Layer.mock(DesktopClientSettings.DesktopClientSettings)({
-    get:
-      startFullscreen === undefined
-        ? Effect.succeedNone
-        : Effect.succeedSome({ ...DEFAULT_CLIENT_SETTINGS, startFullscreen }),
-  });
+const layerDesktopClientSettings = Layer.mock(DesktopClientSettings.DesktopClientSettings)({
+  get: Effect.succeedNone,
+});
 
 const layerElectronApp = Layer.mock(ElectronApp.ElectronApp)({
   quit: Effect.void,
@@ -251,7 +250,6 @@ function layerTest(input: {
   readonly onPopupTemplate?: (input: ElectronMenu.ElectronMenuTemplateInput) => Effect.Effect<void>;
   readonly previewZoomReapplies?: number[];
   readonly onReveal?: (window: Electron.BrowserWindow) => void;
-  readonly duringReveal?: Effect.Effect<void>;
   readonly focusedWindow?: Electron.BrowserWindow;
   readonly fallbackWindow?: Electron.BrowserWindow;
   readonly platform?: NodeJS.Platform;
@@ -261,13 +259,7 @@ function layerTest(input: {
   }>;
   readonly primaryPasteEnabled?: boolean;
   readonly previewPasskeyBridgeEnabled?: boolean;
-  readonly startFullscreen?: boolean;
-  readonly desktopState?: DesktopState.DesktopState["Service"];
 }) {
-  const layerDesktopState =
-    input.desktopState === undefined
-      ? DesktopState.layer
-      : Layer.succeed(DesktopState.DesktopState, input.desktopState);
   let desktopSettings = input.desktopSettings ?? DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
   const layerDesktopAppSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
     get: Effect.sync(() => desktopSettings),
@@ -298,6 +290,7 @@ function layerTest(input: {
     setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
     setWslDistro: () => Effect.die("unexpected WSL distro change"),
     setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
+    setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
     setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
     applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
     applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
@@ -323,10 +316,7 @@ function layerTest(input: {
     setMain: (window) => Ref.set(input.mainWindow, Option.some(window)),
     clearMain: () => Ref.set(input.mainWindow, Option.none()),
     prepareReveal: () => Effect.succeed(false),
-    reveal: (window) =>
-      Effect.sync(() => input.onReveal?.(window)).pipe(
-        Effect.andThen(input.duringReveal ?? Effect.void),
-      ),
+    reveal: (window) => Effect.sync(() => input.onReveal?.(window)),
     sendAll: () => Effect.void,
     destroyAll: input.destroyAll ?? Effect.void,
     syncAllAppearance: (sync) =>
@@ -352,10 +342,11 @@ function layerTest(input: {
           ? layerDesktopEnvironment
           : layerDesktopEnvironmentFor(input.platform),
         layerDesktopAppSettings,
-        layerDesktopClientSettingsWith(input.startFullscreen),
+        layerDesktopClientSettings,
         layerDesktopServerExposure,
-        layerDesktopState,
+        DesktopState.layer,
         layerElectronApp,
+        Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({ onSimpleEvent: () => Effect.void }),
         Layer.succeed(ElectronMenu.ElectronMenu, {
           pasteAndMatchStyle: Effect.void,
           setApplicationMenu: () => Effect.void,
@@ -370,6 +361,7 @@ function layerTest(input: {
             }),
           openSystemSettings: () => Effect.succeed(true),
           copyText: input.onCopyText ?? (() => Effect.void),
+          showItemInFolder: () => Effect.void,
         } satisfies ElectronShell.ElectronShell["Service"]),
         layerElectronTheme,
         layerElectronWindow,
@@ -394,7 +386,7 @@ function layerTest(input: {
         }),
       ),
     ),
-    Layer.merge(layerDesktopState),
+    Layer.merge(DesktopState.layer),
   );
 }
 
@@ -533,147 +525,6 @@ describe("DesktopWindow", () => {
           ),
         );
       }),
-  );
-
-  it.effect.each([
-    { saved: "maximized", mainWindowMaximized: true, maximizeCalls: 1 },
-    { saved: "unmaximized", mainWindowMaximized: false, maximizeCalls: 0 },
-  ])(
-    "starts a saved $saved first main window fullscreen after revealing it",
-    ({ mainWindowMaximized, maximizeCalls }) =>
-      Effect.gen(function* () {
-        const fake = makeFakeBrowserWindow();
-        const createCount = yield* Ref.make(0);
-        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-        const callsAtReveal: { maximize: number; setFullScreen: number }[] = [];
-        const painted = Promise.withResolvers<void>();
-        yield* Effect.gen(function* () {
-          const windows = yield* DesktopWindow.DesktopWindow;
-          yield* windows.ensureMain;
-          fake.windowListeners.get("ready-to-show")?.();
-          yield* Effect.promise(() => painted.promise);
-          assert.deepEqual(callsAtReveal, [{ maximize: maximizeCalls, setFullScreen: 0 }]);
-          assert.deepEqual(fake.setFullScreen.mock.calls, [[true]]);
-        }).pipe(
-          Effect.provide(
-            layerTest({
-              window: fake.window,
-              createCount,
-              mainWindow,
-              desktopSettings: {
-                ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-                mainWindowMaximized,
-              },
-              startFullscreen: true,
-              onReveal: () => {
-                callsAtReveal.push({
-                  maximize: fake.maximize.mock.calls.length,
-                  setFullScreen: fake.setFullScreen.mock.calls.length,
-                });
-                painted.resolve();
-              },
-            }),
-          ),
-        );
-      }),
-  );
-
-  it.effect("starts the next main window windowed once the first was revealed", () =>
-    Effect.gen(function* () {
-      const fake = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const [firstReveal, secondReveal] = [
-        Promise.withResolvers<void>(),
-        Promise.withResolvers<void>(),
-      ] as const;
-      const reveals = [firstReveal, secondReveal].values();
-      yield* Effect.gen(function* () {
-        const windows = yield* DesktopWindow.DesktopWindow;
-        yield* windows.ensureMain;
-        fake.windowListeners.get("ready-to-show")?.();
-        yield* Effect.promise(() => firstReveal.promise);
-        fake.isDestroyed.mockReturnValue(true);
-        fake.windowListeners.get("closed")?.();
-        fake.isDestroyed.mockReturnValue(false);
-        fake.setFullScreen.mockClear();
-        yield* windows.activate;
-        assert.equal(yield* Ref.get(createCount), 2);
-        fake.windowListeners.get("ready-to-show")?.();
-        yield* Effect.promise(() => secondReveal.promise);
-        assert.deepEqual(fake.setFullScreen.mock.calls, []);
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            window: fake.window,
-            createCount,
-            mainWindow,
-            startFullscreen: true,
-            onReveal: () => reveals.next().value?.resolve(),
-          }),
-        ),
-      );
-    }),
-  );
-
-  it.effect("starts the next main window fullscreen when the first closed before its reveal", () =>
-    Effect.gen(function* () {
-      const fake = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const painted = Promise.withResolvers<void>();
-      yield* Effect.gen(function* () {
-        const windows = yield* DesktopWindow.DesktopWindow;
-        yield* windows.ensureMain;
-        fake.isDestroyed.mockReturnValue(true);
-        fake.windowListeners.get("closed")?.();
-        fake.isDestroyed.mockReturnValue(false);
-        yield* windows.activate;
-        assert.equal(yield* Ref.get(createCount), 2);
-        fake.windowListeners.get("ready-to-show")?.();
-        yield* Effect.promise(() => painted.promise);
-        assert.deepEqual(fake.setFullScreen.mock.calls, [[true]]);
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            window: fake.window,
-            createCount,
-            mainWindow,
-            startFullscreen: true,
-            onReveal: () => painted.resolve(),
-          }),
-        ),
-      );
-    }),
-  );
-
-  it.effect("does not enter fullscreen when quit starts during the first reveal", () =>
-    Effect.gen(function* () {
-      const fake = makeFakeBrowserWindow();
-      const createCount = yield* Ref.make(0);
-      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-      const desktopState = yield* DesktopState.DesktopState;
-      const painted = Promise.withResolvers<void>();
-      yield* Effect.gen(function* () {
-        const windows = yield* DesktopWindow.DesktopWindow;
-        yield* windows.ensureMain;
-        fake.windowListeners.get("ready-to-show")?.();
-        yield* Effect.promise(() => painted.promise);
-        assert.equal(fake.setFullScreen.mock.calls.length, 0);
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            window: fake.window,
-            createCount,
-            mainWindow,
-            startFullscreen: true,
-            desktopState,
-            duringReveal: Ref.set(desktopState.quitting, true),
-            onReveal: () => painted.resolve(),
-          }),
-        ),
-      );
-    }).pipe(Effect.provide(DesktopState.layer)),
   );
 
   it.effect("leaves Cmd+W to the renderer and blocks repeated presses", () =>
@@ -828,136 +679,40 @@ describe("DesktopWindow", () => {
     }),
   );
 
-  it.effect.each([
-    { state: "maximized", fullScreen: false, saved: true, before: [], maximized: true },
-    {
-      state: "fullscreen over a saved maximized",
-      fullScreen: true,
-      saved: true,
-      before: [],
-      maximized: true,
-    },
-    {
-      state: "fullscreen without a saved maximized",
-      fullScreen: true,
-      saved: false,
-      before: [],
-      maximized: false,
-    },
-    {
-      state: "fullscreen entered after a Linux move read unmaximized",
-      platform: "linux",
-      fullScreen: true,
-      saved: true,
-      before: [["move", "windowed"]],
-      maximized: true,
-    },
-    {
-      state: "fullscreen entered after a macOS title-bar drag unzoomed it",
-      fullScreen: true,
-      saved: true,
-      before: [["move", "windowed"]],
-      maximized: false,
-    },
-    {
-      state: "fullscreen resized on macOS",
-      fullScreen: true,
-      saved: true,
-      before: [["resize", "fullscreen"]],
-      maximized: true,
-    },
-    {
-      state: "fullscreen entered after a macOS resize while minimized",
-      fullScreen: true,
-      saved: true,
-      before: [["resize", "minimized"]],
-      maximized: true,
-    },
-    {
-      state: "fullscreen entered after a macOS edge resize unzoomed it",
-      fullScreen: true,
-      saved: true,
-      before: [["resize", "windowed"]],
-      maximized: false,
-    },
-    {
-      state: "fullscreen entered after a Linux resize read unmaximized",
-      platform: "linux",
-      fullScreen: true,
-      saved: true,
-      before: [["resize", "windowed"]],
-      maximized: true,
-    },
-    {
-      state: "fullscreen entered from maximized",
-      fullScreen: true,
-      saved: true,
-      before: [["unmaximize", "fullscreen"]],
-      maximized: true,
-    },
-    {
-      state: "fullscreen entered after unmaximizing",
-      fullScreen: true,
-      saved: true,
-      before: [["unmaximize", "windowed"]],
-      maximized: false,
-    },
-  ] as const)(
-    "persists normal bounds and the maximized flag for a $state window",
-    ({ platform, fullScreen, saved, before, maximized }) =>
-      Effect.gen(function* () {
-        const fakeWindow = makeFakeBrowserWindow();
-        fakeWindow.isMaximized.mockReturnValue(!fullScreen);
-        fakeWindow.isFullScreen.mockReturnValue(fullScreen);
-        fakeWindow.getBounds.mockReturnValue({ x: 0, y: 0, width: 1920, height: 1080 });
-        fakeWindow.getNormalBounds.mockReturnValue({ x: 220, y: 140, width: 1380, height: 920 });
-        const createCount = yield* Ref.make(0);
-        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-        const mainWindowBoundsUpdates: DesktopAppSettings.DesktopWindowBounds[] = [];
-        const mainWindowMaximizedUpdates: boolean[] = [];
-        const layer = layerTest({
-          window: fakeWindow.window,
-          createCount,
-          mainWindow,
-          mainWindowBoundsUpdates,
-          mainWindowMaximizedUpdates,
-          ...(platform === undefined ? {} : { platform }),
-          desktopSettings: {
-            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-            mainWindowMaximized: saved,
-          },
-        });
+  it.effect("persists normal bounds and state for a maximized window", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      fakeWindow.isMaximized.mockReturnValue(true);
+      fakeWindow.getBounds.mockReturnValue({ x: 0, y: 0, width: 1920, height: 1080 });
+      fakeWindow.getNormalBounds.mockReturnValue({ x: 220, y: 140, width: 1380, height: 920 });
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const mainWindowBoundsUpdates: DesktopAppSettings.DesktopWindowBounds[] = [];
+      const mainWindowMaximizedUpdates: boolean[] = [];
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount,
+        mainWindow,
+        mainWindowBoundsUpdates,
+        mainWindowMaximizedUpdates,
+      });
 
-        yield* Effect.gen(function* () {
-          const desktopWindow = yield* DesktopWindow.DesktopWindow;
-          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
 
-          for (const [eventName, during] of before) {
-            const listener = fakeWindow.windowListeners.get(eventName);
-            if (!listener) {
-              return yield* Effect.die(`window ${eventName} listener was not registered`);
-            }
-            fakeWindow.isFullScreen.mockReturnValue(during === "fullscreen");
-            fakeWindow.isMinimized.mockReturnValue(during === "minimized");
-            fakeWindow.isMaximized.mockReturnValue(false);
-            listener();
-          }
-          fakeWindow.isFullScreen.mockReturnValue(fullScreen);
-          fakeWindow.isMinimized.mockReturnValue(false);
-          fakeWindow.isMaximized.mockReturnValue(!fullScreen && maximized);
-          const normalBoundsReads = fakeWindow.getNormalBounds.mock.calls.length;
-          const close = fakeWindow.windowListeners.get("close");
-          if (!close) {
-            return yield* Effect.die("window close listener was not registered");
-          }
-          close();
-          yield* Effect.promise(() => Promise.resolve());
+        const close = fakeWindow.windowListeners.get("close");
+        if (!close) {
+          return yield* Effect.die("window close listener was not registered");
+        }
+        close();
+        yield* Effect.promise(() => Promise.resolve());
 
-          assert.deepEqual(mainWindowBoundsUpdates, [{ x: 220, y: 140, width: 1380, height: 920 }]);
-          assert.deepEqual(mainWindowMaximizedUpdates, [maximized]);
-          assert.equal(fakeWindow.getNormalBounds.mock.calls.length, normalBoundsReads + 1);
-        }).pipe(Effect.provide(layer));
-      }),
+        assert.deepEqual(mainWindowBoundsUpdates, [{ x: 220, y: 140, width: 1380, height: 920 }]);
+        assert.deepEqual(mainWindowMaximizedUpdates, [true]);
+        assert.equal(fakeWindow.getNormalBounds.mock.calls.length, 1);
+      }).pipe(Effect.provide(layer));
+    }),
   );
 
   it.effect.each([{ normal: "on display 1", width: 1920, height: 1080, x: 220 }])(
@@ -1018,60 +773,6 @@ describe("DesktopWindow", () => {
           Effect.provide(layer),
           Effect.ensuring(Effect.sync(() => getAllDisplays.mockReset())),
         );
-      }),
-  );
-
-  it.effect.each([
-    { state: "windowed", fullScreen: false, maximized: false },
-    { state: "fullscreen over a saved maximized", fullScreen: true, maximized: true },
-  ])(
-    "preserves unrestorable bounds until the user changes the window ($state)",
-    ({ fullScreen, maximized }) =>
-      Effect.gen(function* () {
-        const fakeWindow = makeFakeBrowserWindow();
-        const createCount = yield* Ref.make(0);
-        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
-        const mainWindowBoundsUpdates: DesktopAppSettings.DesktopWindowBounds[] = [];
-        const mainWindowMaximizedUpdates: boolean[] = [];
-        const layer = layerTest({
-          window: fakeWindow.window,
-          createCount,
-          mainWindow,
-          mainWindowBoundsUpdates,
-          mainWindowMaximizedUpdates,
-          desktopSettings: {
-            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
-            mainWindowBounds: { x: 2040, y: 80, width: 1320, height: 880 },
-            mainWindowMaximized: maximized,
-          },
-        });
-
-        yield* Effect.gen(function* () {
-          const desktopWindow = yield* DesktopWindow.DesktopWindow;
-          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
-
-          const close = fakeWindow.windowListeners.get("close");
-          const move = fakeWindow.windowListeners.get("move");
-          if (!close || !move) {
-            return yield* Effect.die("window lifecycle listeners were not registered");
-          }
-
-          close();
-          yield* Effect.promise(() => Promise.resolve());
-          assert.deepEqual(mainWindowBoundsUpdates, []);
-
-          const normalBounds = { x: 80, y: 60, width: 1280, height: 840 };
-          fakeWindow.isFullScreen.mockReturnValue(fullScreen);
-          fakeWindow.getBounds.mockReturnValue(
-            fullScreen ? { x: 0, y: 0, width: 1920, height: 1080 } : normalBounds,
-          );
-          fakeWindow.getNormalBounds.mockReturnValue(normalBounds);
-          move();
-          yield* TestClock.adjust(500);
-          yield* Effect.promise(() => Promise.resolve());
-          assert.deepEqual(mainWindowBoundsUpdates, [normalBounds]);
-          assert.deepEqual(mainWindowMaximizedUpdates, [maximized]);
-        }).pipe(Effect.provide(layer));
       }),
   );
 
@@ -1236,6 +937,25 @@ describe("DesktopWindow", () => {
 
         assert.deepEqual(openedExternalUrls, ["https://example.com/docs"]);
 
+        // A thread pop-out needs a ticket for its exact name, and a ticket buys one window.
+        const popout = {
+          url: "about:blank",
+          frameName: "t3-thread-popout:1",
+        } as Electron.HandlerDetails;
+        assert.deepEqual(openHandler(popout), { action: "deny" });
+        yield* desktopWindow.allowThreadPopout("t3-thread-popout:1");
+        assert.deepEqual(openHandler({ ...popout, frameName: "other" }), { action: "deny" });
+        const admitted = openHandler(popout);
+        assert.strictEqual(admitted.action, "allow");
+        // It has the main window's title bar, and fits a display narrower than its default size.
+        const options =
+          admitted.action === "allow" ? admitted.overrideBrowserWindowOptions : undefined;
+        assert.deepEqual(
+          [options?.width, options?.height, options?.titleBarStyle],
+          [1024, 800, "hiddenInset"],
+        );
+        assert.deepEqual(openHandler(popout), { action: "deny" });
+
         const answerPermission = vi.mocked(
           fakeWindow.window.webContents.session.setPermissionRequestHandler,
         ).mock.lastCall?.[0];
@@ -1297,5 +1017,36 @@ describe("DesktopWindow", () => {
         ]);
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect.each([
+    { platform: "linux" as const, expectedHeight: 52 },
+    { platform: "win32" as const, expectedHeight: 40 },
+  ])(
+    "sets titleBarOverlay height to $expectedHeight on $platform",
+    ({ platform, expectedHeight }) =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createdWindowOptions: Array<Electron.BrowserWindowConstructorOptions> = [];
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          platform,
+          createdWindowOptions,
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.createMain;
+        }).pipe(Effect.provide(layer));
+
+        assert.equal(createdWindowOptions.length, 1);
+        const overlay = createdWindowOptions[0]?.titleBarOverlay;
+        assert.isObject(overlay);
+        if (typeof overlay === "object") {
+          assert.equal(overlay.height, expectedHeight);
+        }
+      }),
   );
 });

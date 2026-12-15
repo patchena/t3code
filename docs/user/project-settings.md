@@ -32,24 +32,8 @@ Configure worktrees in **Settings → Worktrees** (environment default or projec
 - **Branch naming**: Choose a static prefix (default `t3/`), model-selected semantic prefix (`feat/`, `fix/`), or custom instructions. Falls back to the temporary branch name if generation fails or collides.
 - **Submodules** (under Advanced): Defaults to recursive checkout; set to **Top level only** or **Skip** (or `"worktreeSubmodules"` in `t3.json`) for repos with heavy nested submodules.
 - **Sparse checkout**: Set `"worktreeSparsePatternsPath"` in `t3.json` to a repo-relative file of Git sparse-checkout patterns (non-cone syntax; requires Git 2.35+; enables `extensions.worktreeConfig`). Set Submodules to **Skip** if you don't want submodules initialized under excluded paths.
+- **Worktree location** (per machine): Set an absolute path (e.g. `D:\worktrees` or `~/worktrees`) to store new worktrees elsewhere. Existing worktrees stay where they are; cleanup covers both folders.
 - **Fast worktree checkout (macOS beta)**: Enable **Settings → Labs → Fast worktree checkout** (Git 2.42+) to clone new worktrees via APFS copy-on-write from a local cache. Falls back to normal checkout for cross-drive paths, sparse checkouts, or Git LFS/filter repos.
-
-### Worktree location
-
-**Settings → Worktrees → Worktree location** chooses where new worktrees go, per machine:
-
-- **T3 home folder** keeps them in the `worktrees` folder of the T3 home directory.
-- **Inside the project** creates them in a folder of each repository's main checkout, `.worktrees`
-  unless you enter another relative folder such as `.claude/worktrees`. Subfolder and linked
-  worktree projects use the same main checkout; bare repositories need a custom folder. T3 Code
-  excludes the folder locally in Git without editing `.gitignore`, and refuses tracked-file
-  collisions, symlinks, or ignore rules that would expose the worktrees to `git add`. Search, file
-  watchers, and builds can see nested checkouts unless they skip ignored folders. Every selected
-  connected server must support this option.
-- **Custom folder** takes an absolute path on any drive, like `D:\worktrees` or `~/worktrees`.
-
-Existing worktrees stay where they are. Changing the location keeps their threads and cleanup
-working at their original folders.
 
 ### Storage cleanup
 
@@ -72,6 +56,8 @@ Create and manage scheduled tasks in **Settings → Scheduled tasks** (web, desk
 
 - **Schedules**: Recurring fixed-time schedules use the target environment's time zone. **Once** uses your local time zone (runs on reconnect if offline).
 - **Destination**: Choose **New thread each run**, **One thread (continue conversation)**, or **One thread (fresh session each run)**. Deleting a target thread deletes tasks bound to it; archiving a target thread causes runs to fail (settle it instead).
+- **Delivery** applies when runs continue a conversation in one thread. **Queue** waits for the current turn to finish. This is the default. Choose **Steer or start** to reach an agent that stays in one long turn. It sends the prompt to the active turn if the agent can accept it without interrupting work. It queues the prompt during approvals, questions, compaction, or a queue pause. Both modes start a turn if the thread is idle. Web and desktop show **Queued** while the prompt waits.
+- **Quiet runs**: A successful run with no reply (for example, a check that found nothing) moves its thread to Settled without a completion alert, even if the thread was active. The thread stays if, for example, it is pinned, snoozed, has auto-settle turned off for that thread, watches a pull request, or waits on you or on work. If that changes later, the earlier check does not settle it. A reply, a failure, or a question works as usual.
 - **Controls**: Edit, pause, resume, run now (except webhook tasks), or delete from the list.
 
 ### Webhook automations

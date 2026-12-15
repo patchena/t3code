@@ -12,7 +12,7 @@ export function ChatGptSharingControl({ provider }: { provider: ServerProvider |
   const speedNotice = gt`Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.`;
   if (!usesChatGptSharing(provider)) return null;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 pointer-coarse:gap-y-2.5 border-t px-3 py-2">
+    <div className="flex items-center justify-between gap-4 border-t px-3 py-2">
       <Tooltip>
         <TooltipTrigger
           render={

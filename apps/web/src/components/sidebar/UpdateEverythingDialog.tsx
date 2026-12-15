@@ -197,7 +197,7 @@ function UpdateEverythingDialogContent({
             {updating.length > 0 ? (
               <div
                 role="table"
-                className="grid grid-cols-[minmax(4rem,max-content)_max-content_minmax(min-content,1fr)] gap-x-4 text-sm"
+                className="grid grid-cols-[minmax(4rem,max-content)_max-content_minmax(min-content,1fr)_max-content] gap-x-4 text-sm"
               >
                 <div
                   role="row"
@@ -210,6 +210,7 @@ function UpdateEverythingDialogContent({
                   <span role="columnheader">
                     <T>Providers</T>
                   </span>
+                  <span role="columnheader" />
                 </div>
                 {updating.map((row) => (
                   <div
@@ -234,15 +235,15 @@ function UpdateEverythingDialogContent({
                         </span>
                       ) : null}
                     </span>
-                    <span role="cell" className="flex flex-wrap gap-x-4">
-                      <span className="flex-1">
-                        {row.providers.map((provider, index) => (
-                          <Fragment key={provider}>
-                            <span className="whitespace-nowrap">{provider}</span>
-                            {index < row.providers.length - 1 ? ", " : null}
-                          </Fragment>
-                        ))}
-                      </span>
+                    <span role="cell">
+                      {row.providers.map((provider, index) => (
+                        <Fragment key={provider}>
+                          <span className="whitespace-nowrap">{provider}</span>
+                          {index < row.providers.length - 1 ? ", " : null}
+                        </Fragment>
+                      ))}
+                    </span>
+                    <span role="cell" className="text-right">
                       {row.environmentId !== null && restarting.has(row.environmentId) ? (
                         <RunningThreads environmentId={row.environmentId} />
                       ) : null}

@@ -116,7 +116,7 @@ export function LoadBalancingSettings({
           >
             <SelectTrigger
               size="xs"
-              className="w-auto max-w-full"
+              className="w-32"
               aria-label={gt`${{ environment: environment.label }} load preference`}
             >
               <SelectValue />

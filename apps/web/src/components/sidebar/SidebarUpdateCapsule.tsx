@@ -40,6 +40,7 @@ function useUpdateRunMachineViews(
   run: UpdateEverythingRun,
   current: ReadonlyArray<UpdateEverythingMachine>,
 ): ReadonlyArray<UpdateRunMachineView> {
+  const m = useMessages();
   const updateStates = useAtomValue(
     environmentUpdateStatesAtom(
       environmentIdsKey(run.machines.map(({ environmentId }) => environmentId)),
@@ -48,7 +49,7 @@ function useUpdateRunMachineViews(
   return run.machines.map((machine, index) => ({
     machine,
     status: resolveUpdateRunMachineStatus(machine, run.phase, updateStates[index]!),
-    restoredRetry: resolveRestoredRetry(machine, current),
+    restoredRetry: resolveRestoredRetry(machine, current, m),
   }));
 }
 
@@ -118,6 +119,7 @@ export function SidebarUpdateCapsule({
             restoredRetry === null ? [] : [[machine.environmentId, restoredRetry] as const],
           ),
         ),
+        m,
       );
     } else dismissSettledUpdateRunMachines();
   };
@@ -194,7 +196,7 @@ export function SidebarUpdateCapsule({
               </span>
             </div>
           ) : onRestart ? (
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pointer-coarse:mb-4 pointer-coarse:gap-y-5">
+            <div className="flex items-center justify-between gap-3">
               <span>
                 <T>This app</T>
               </span>
@@ -225,7 +227,7 @@ export function SidebarUpdateCapsule({
             </div>
           ))}
           {view.action !== null ? (
-            <div className="mt-1 flex flex-wrap justify-end gap-1 pointer-coarse:mt-4 pointer-coarse:gap-y-5">
+            <div className="mt-1 flex justify-end gap-1">
               <Button size="xs" variant="outline" onClick={runAction}>
                 {actionLabel}
               </Button>

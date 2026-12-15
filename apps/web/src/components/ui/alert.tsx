@@ -93,42 +93,35 @@ function Alert({
     >
       <div
         className={cn(
-          "flex flex-wrap gap-2 pointer-coarse:gap-y-5",
+          "flex flex-wrap gap-2",
           controlAlignment === "first-line" ? "items-start" : "items-center",
           controlAlignment === "first-line" &&
             action.length > 0 &&
             "min-h-7 pt-1 sm:min-h-6 sm:pt-0.5",
         )}
       >
-        {(icon.length > 0 || content.length > 0) && (
+        {icon.length > 0 && (
           <div
             className={cn(
-              "flex min-w-0 flex-[1_1_12rem] gap-2",
-              controlAlignment === "first-line" ? "items-start" : "items-center",
+              "flex shrink-0 items-center justify-center",
+              controlAlignment === "first-line"
+                ? "h-lh w-4 [&>svg]:size-4"
+                : "size-4 [&>svg]:size-full",
             )}
           >
-            {icon.length > 0 && (
-              <div
-                className={cn(
-                  "flex shrink-0 items-center justify-center",
-                  controlAlignment === "first-line"
-                    ? "h-lh w-4 [&>svg]:size-4"
-                    : "size-4 [&>svg]:size-full",
-                )}
-              >
-                {icon}
-              </div>
-            )}
-            {content.length > 0 && (
-              <div className="flex min-w-0 flex-1 flex-col gap-0.5">{content}</div>
-            )}
+            {icon}
+          </div>
+        )}
+        {content.length > 0 && (
+          <div className="flex min-w-0 grow basis-[min(10rem,calc(100%-1.5rem))] flex-col gap-0.5">
+            {content}
           </div>
         )}
         {action.length > 0 && (
           <div
             className={cn(
-              "ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end",
-              controlAlignment === "first-line" && "-my-1 min-h-lh sm:-my-0.5",
+              "ml-auto flex shrink-0 items-center",
+              controlAlignment === "first-line" ? "h-lh self-start" : "self-center",
             )}
           >
             {action}
@@ -154,16 +147,7 @@ function AlertDescription({ className, ...props }: React.ComponentProps<"div">) 
 }
 
 function AlertAction({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      className={cn(
-        "flex flex-wrap justify-end gap-1 pointer-coarse:gap-x-3 pointer-coarse:gap-y-5",
-        className,
-      )}
-      data-slot="alert-action"
-      {...props}
-    />
-  );
+  return <div className={cn("flex gap-1", className)} data-slot="alert-action" {...props} />;
 }
 
 AlertTitle.displayName = "AlertTitle";

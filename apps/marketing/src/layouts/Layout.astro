@@ -46,9 +46,6 @@ const {
 const currentLocale = localeInfo(locale);
 const homeHref = localizedHref(locale, "/");
 const downloadHref = localizedHref(locale, "/download");
-const starsParts = templateParts(t.githubStars);
-const starsLabelFirst = typeof starsParts[0] === "string";
-const starsLabel = starsParts.filter((part) => typeof part === "string").join("");
 // English-only pages still declare themselves, so every indexable page carries hreflang and x-default.
 const alternates = localizedPath
   ? LOCALES.map((entry) => ({
@@ -76,6 +73,9 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script is:inline>
+      document.documentElement.classList.add("js");
+    </script>
     <meta name="description" content={description} />
     {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonicalUrl} />}
     <meta property="og:type" content="website" />
@@ -150,21 +150,23 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
               </details>
             )}
             <a class="nav-link" href="/docs">{t.docs}</a>
+            <a class="nav-link" href="https://app.t3.codes">{t.webApp}</a>
             <a class="nav-link" href={downloadHref}>{t.download}</a>
             <a
-              class:list={["nav-stars", { "nav-stars-label-first": starsLabelFirst }]}
+              class="nav-stars"
               href={GITHUB_REPOSITORY_URL}
               target="_blank"
               rel="noopener noreferrer"
               aria-label={fillTemplate(t.starsLabel, { stars: MARKETING_STATS.githubStars })}
             >
-              <span class="nav-stars-count">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path d="M12 2.3l2.9 5.88 6.49.94-4.7 4.58 1.11 6.47L12 17.12l-5.8 3.05 1.11-6.47-4.7-4.58 6.49-.94L12 2.3z"/>
-                </svg>
-                <strong>{MARKETING_STATS.githubStars}</strong>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2.3l2.9 5.88 6.49.94-4.7 4.58 1.11 6.47L12 17.12l-5.8 3.05 1.11-6.47-4.7-4.58 6.49-.94L12 2.3z"/>
+              </svg>
+              <span>
+                {templateParts(t.githubStars).map((part) =>
+                  typeof part === "string" ? part : <strong>{MARKETING_STATS.githubStars}</strong>,
+                )}
               </span>
-              <span class="nav-stars-label"><span>{starsLabel}</span></span>
             </a>
           </div>
         </div>
@@ -470,12 +472,6 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    min-width: 0;
-  }
-
-  .nav-lang,
-  .nav-link {
-    flex: none;
   }
 
   .nav-link {
@@ -492,11 +488,10 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   }
 
   .nav-stars {
-    display: inline-grid;
-    grid-template-columns: max-content minmax(0, max-content);
+    display: inline-flex;
     align-items: center;
+    gap: 7px;
     height: 36px;
-    line-height: 36px;
     padding: 0 10px;
     color: var(--fg-muted);
     font-size: 13px;
@@ -517,35 +512,6 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   .nav-stars svg {
     color: var(--warn);
     flex-shrink: 0;
-    margin-inline-end: 7px;
-  }
-
-  .nav-stars-count {
-    display: inline-flex;
-    align-items: center;
-  }
-
-  .nav-stars-label {
-    align-self: stretch;
-    overflow: hidden;
-    white-space: normal;
-  }
-
-  .nav-stars-label::before {
-    content: "\200b";
-  }
-
-  .nav-stars-label span {
-    display: inline-block;
-    white-space: pre;
-  }
-
-  .nav-stars-label-first {
-    grid-template-columns: minmax(0, max-content) max-content;
-  }
-
-  .nav-stars-label-first .nav-stars-label {
-    grid-area: 1 / 1;
   }
 
   .nav-lang {
@@ -676,8 +642,6 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 
   .footer-links a {
     font-size: 13px;
-    overflow-wrap: anywhere;
-    hyphens: auto;
     color: var(--fg-muted);
     transition: color 0.2s ease;
   }
@@ -687,14 +651,41 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   }
 
   @media (max-width: 820px) {
+    /* The apps disable page scripts in Legal, but WKWebView can still report scripting support. */
+    html:not(.js) .legal-document-page .nav {
+      display: none;
+    }
+
     .nav-inner,
     .footer-inner {
       padding-left: 20px;
       padding-right: 20px;
     }
 
-    .legal-document-page .nav {
+    .nav-inner {
+      gap: 8px;
+    }
+
+    .nav-right {
+      gap: 0;
+      flex-basis: 248px;
+      justify-content: space-between;
+    }
+
+    .nav-link,
+    .nav-stars {
+      padding: 0 5px;
+      line-height: 34px;
+    }
+
+    .nav-lang-current,
+    .nav-lang-chevron {
       display: none;
+    }
+
+    .nav-lang-trigger {
+      height: 34px;
+      padding: 0 8px;
     }
 
     /* The trigger sits near the left on narrow screens, so the menu opens rightward. */
@@ -722,25 +713,24 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     }
   }
 
-  @media (max-width: 420px) {
-    .nav-inner {
-      gap: 12px;
-    }
-
-    .nav-lang-current,
-    .nav-lang-chevron {
+  @media (max-width: 600px) {
+    .nav-stars {
       display: none;
-    }
-
-    .nav-lang-trigger {
-      height: 34px;
-      padding: 0 8px;
     }
   }
 
-  /* No room beside Docs and Download; the footer still links GitHub. */
-  @media (max-width: 600px) {
-    .nav-stars {
+  @media (max-width: 420px) {
+    .nav-inner {
+      padding-inline: 12px;
+    }
+
+    .nav-link {
+      font-size: 12px;
+    }
+  }
+
+  @media (max-width: 360px) {
+    .nav-brand-name {
       display: none;
     }
   }

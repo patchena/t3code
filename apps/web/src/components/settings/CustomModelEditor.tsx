@@ -165,6 +165,7 @@ export function CustomModelEditor({
         placeholder={gt({ context: "noun, display name" })`Label`}
         className="min-w-0 flex-1"
         aria-label={gt`Choice label`}
+        dir="auto"
       />
       <label className="flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground">
         <Switch
@@ -245,6 +246,7 @@ export function CustomModelEditor({
           placeholder={gt({ context: "noun, display name" })`Label`}
           className="min-w-0 flex-1"
           aria-label={gt`Option label`}
+          dir="auto"
         />
         <Select
           value={descriptor.type}
@@ -252,7 +254,7 @@ export function CustomModelEditor({
             updateDescriptor(descriptor.key, { type: value === "boolean" ? "boolean" : "select" })
           }
         >
-          <SelectTrigger size="compact" className="w-auto max-w-full" aria-label={gt`Option type`}>
+          <SelectTrigger size="compact" className="w-24" aria-label={gt`Option type`}>
             <SelectValue>
               {descriptor.type === "boolean"
                 ? gt({ context: "noun, on/off option type" })`Toggle`
@@ -321,6 +323,7 @@ export function CustomModelEditor({
         </label>
         <Input
           id={domId("name")}
+          dir="auto"
           size="sm"
           autoFocus
           value={draft.name}
@@ -340,7 +343,7 @@ export function CustomModelEditor({
             <Select value={START_FROM_NONE} onValueChange={handleStartFrom}>
               <SelectTrigger
                 size="compact"
-                className="w-auto min-w-44 max-w-full"
+                className="w-44"
                 aria-label={gt`Copy options from a built-in model`}
               >
                 <SelectValue>

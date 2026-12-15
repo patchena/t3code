@@ -3,15 +3,14 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
-import { toastManager } from "~/components/ui/toast";
-import type { ServerUpdateOutcome, ServerUpdateTarget } from "~/components/ServerUpdateAction";
-import type { UpdateEverythingRun } from "~/components/sidebar/updateEverything.logic";
+import { toastManager } from "../ui/toast";
+import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
+import type { UpdateEverythingRun } from "./updateEverything.logic";
 import {
   retryFailedUpdateRunServers,
   setUpdateEverythingRun,
   startDesktopUpdateLaunchNotice,
-  waitForUpdateRestart,
-} from "~/components/sidebar/updateEverythingRun";
+} from "./updateEverythingRun";
 
 function relaunchWhileRestarting(environmentId: EnvironmentId, updateId?: string) {
   const now = 1_800_000_000_000;
@@ -125,30 +124,6 @@ describe("startDesktopUpdateLaunchNotice", () => {
       stop();
     }
   });
-});
-
-describe("waitForUpdateRestart", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
-  });
-
-  it.each([true, false])(
-    "waits for the patcher's %s decision without starting a countdown",
-    async (ready) => {
-      let decide: ((ready: boolean) => void) | undefined;
-      const decision = new Promise<boolean>((resolve) => {
-        decide = resolve;
-      });
-      vi.stubGlobal("window", { t3codePatcher: { waitReady: () => decision } });
-      const timer = vi.spyOn(globalThis, "setTimeout");
-      const restart = waitForUpdateRestart(5_000);
-      expect(timer).not.toHaveBeenCalled();
-      if (!decide) throw new Error("Patch decision is not initialized.");
-      decide(ready);
-      expect(await restart).toBe(ready);
-    },
-  );
 });
 
 describe("retryFailedUpdateRunServers", () => {

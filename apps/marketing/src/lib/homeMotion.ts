@@ -1,15 +1,17 @@
 export function startHomeMotion({
   hero,
+  field,
   tracks,
   caret,
 }: {
   hero: HTMLElement;
+  field: HTMLElement;
   tracks: HTMLElement[];
   caret: HTMLElement;
 }) {
   if (typeof IntersectionObserver === "undefined") return () => {};
 
-  const marks = Array.from(hero.querySelectorAll<HTMLElement>(".hero-float-mark"));
+  const marks = Array.from(field.querySelectorAll<HTMLElement>(".hero-float-mark"));
   const gated = [...marks, ...tracks, caret];
   const visible = new Set<Element>();
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -31,8 +33,8 @@ export function startHomeMotion({
     if (pointerFrame !== undefined) cancelAnimationFrame(pointerFrame);
     pointerFrame = undefined;
     pointer = null;
-    hero.style.setProperty("--px", "0px");
-    hero.style.setProperty("--py", "0px");
+    field.style.setProperty("--px", "0px");
+    field.style.setProperty("--py", "0px");
   }
 
   function update() {
@@ -40,7 +42,7 @@ export function startHomeMotion({
       element.style.setProperty("--home-motion-state", canMove(element) ? "running" : "paused");
     }
     const parallax = canParallax();
-    hero.style.setProperty("--parallax-duration", parallax ? "0.7s" : "0s");
+    field.style.setProperty("--parallax-duration", parallax ? "0.7s" : "0s");
     if (!parallax) resetPointer();
   }
 
@@ -64,11 +66,11 @@ export function startHomeMotion({
         if (!pointer || !canParallax()) return;
         const bounds = hero.getBoundingClientRect();
         if (bounds.width === 0 || bounds.height === 0) return;
-        hero.style.setProperty(
+        field.style.setProperty(
           "--px",
           `${(((pointer.x - bounds.left) / bounds.width - 0.5) * 36).toFixed(1)}px`,
         );
-        hero.style.setProperty(
+        field.style.setProperty(
           "--py",
           `${(((pointer.y - bounds.top) / bounds.height - 0.5) * 28).toFixed(1)}px`,
         );
