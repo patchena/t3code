@@ -27,6 +27,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
+import { parseRelativeWorktreesDirectory } from "@t3tools/shared/worktreesDirectory";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -345,6 +346,9 @@ interface ClearedLayoutCommand {
     { readonly command: ClearedLayoutCommand } | { readonly refusal: string } | null
   >;
 }
+
+const outsideProjectDetail =
+  "so they cannot be created inside the project. Choose the T3 home folder or a custom folder in Settings → Worktrees.";
 
 const layoutRefusedDetail = (refusal: string) =>
   `This project lays out its worktrees with its own command (worktreeLayout in ${T3_PROJECT_FILE_NAME}), ${refusal}`;
@@ -957,9 +961,11 @@ const make = Effect.gen(function* () {
     taskPlan: TaskFolderPlan,
     branch: string,
   ) {
+    const setting = (yield* settings.getSettings.pipe(
+      Effect.orElseSucceed(() => ({ worktreesDirectory: "" })),
+    )).worktreesDirectory;
     const parent = resolveWorktreesDirectory(
-      (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => ({ worktreesDirectory: "" }))))
-        .worktreesDirectory,
+      setting,
       config.worktreesDir,
       path,
       yield* HostProcess.HomeDirectory,
@@ -968,7 +974,11 @@ const make = Effect.gen(function* () {
       return yield* new TaskFolderError({
         operation: "create",
         detail:
-          "The worktree location must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.",
+          parseRelativeWorktreesDirectory(setting) === null
+            ? "The worktree location must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees."
+            : taskPlan.laysOutFolder
+              ? layoutRefusedDetail(outsideProjectDetail)
+              : `This project's worktrees hold its tracked repositories side by side, ${outsideProjectDetail}`,
       });
     }
     const hash = yield* digest.digest(

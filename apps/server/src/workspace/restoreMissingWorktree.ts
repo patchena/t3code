@@ -22,7 +22,7 @@ import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import { makeManagedWorktreePaths } from "../vcs/managedWorktreePaths.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
@@ -77,7 +77,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
   const path = yield* Path.Path;
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const projects = yield* ProjectService.ProjectService;
-  const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+  const managedWorktreePaths = yield* makeManagedWorktreePaths;
   const serverConfig = yield* ServerConfig.ServerConfig;
 
   // Storage cleanup prunes idle No project folders, which have no branch to restore from.
@@ -333,12 +333,21 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
     const pending = exists && !leftover && (yield* findPendingSubmodules(worktreePath)) !== null;
-    if ((exists && !leftover && !pending) || !(yield* isManagedWorktreePath(worktreePath))) return;
+    if (exists && !leftover && !pending) return;
     const project = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
-    if (project === undefined) return;
+    if (
+      project === undefined ||
+      !(yield* managedWorktreePaths
+        .isManagedWorktreePath({ worktreePath, projectRoot: project.workspaceRoot })
+        .pipe(
+          Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
+        ))
+    ) {
+      return;
+    }
     if (pending) {
       yield* finishPendingSubmodules({ cwd: project.workspaceRoot, worktreePath }).pipe(
         Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),

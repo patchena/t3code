@@ -153,19 +153,14 @@ const make = Effect.gen(function* () {
     runId: string,
     worktreesDirectory: string,
   ) {
-    const checkoutParent = resolveWorktreesDirectory(
-      worktreesDirectory,
-      config.worktreesDir,
-      paths,
-      yield* HostProcess.HomeDirectory,
-    );
-    if (checkoutParent === null) {
-      return yield* new PullRequestOperationError({
-        operation: "generateReviewGuide",
-        detail:
-          "The worktree location must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.",
-      });
-    }
+    const checkoutParent =
+      resolveWorktreesDirectory(
+        worktreesDirectory,
+        config.worktreesDir,
+        paths,
+        yield* HostProcess.HomeDirectory,
+      ) ??
+      (yield* git.prepareProjectWorktreesDirectory({ cwd: workspaceRoot, worktreesDirectory }));
     // Identity names can be stale; the identity keeps a remote's URL before or after insteadOf.
     const names = yield* git
       .execute({

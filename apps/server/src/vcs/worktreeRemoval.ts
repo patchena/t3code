@@ -52,6 +52,74 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
   );
 });
 
+export const registeredWorktree = Effect.fn("WorktreeRemoval.registeredWorktree")(
+  function* (input: {
+    readonly operation: string;
+    readonly cwd: string;
+    readonly worktreePath: string;
+    readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
+  }) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const gitOutput = (cwd: string, args: ReadonlyArray<string>) =>
+      input
+        .execute({ operation: input.operation, cwd, args, timeoutMs: WORKTREE_REMOVE_TIMEOUT_MS })
+        .pipe(Effect.map((result) => result.stdout.replace(/\n$/, "")));
+    // Windows paths ignore case. Elsewhere two repositories' paths can differ only in case,
+    // so the files themselves are compared.
+    const samePath = (yield* HostProcess.isWindows)
+      ? (left: string, right: string) =>
+          Effect.all([fileSystem.realPath(left), fileSystem.realPath(right)]).pipe(
+            Effect.map(([a, b]) => a.toLowerCase() === b.toLowerCase()),
+            Effect.orElseSucceed(() => false),
+          )
+      : (left: string, right: string) =>
+          Effect.all([fileSystem.stat(left), fileSystem.stat(right)]).pipe(
+            Effect.map(
+              ([a, b]) =>
+                a.dev === b.dev &&
+                Option.isSome(a.ino) &&
+                a.ino.value === Option.getOrUndefined(b.ino),
+            ),
+            Effect.orElseSucceed(() => false),
+          );
+
+    const absoluteGitDir = yield* gitOutput(input.worktreePath, [
+      "rev-parse",
+      "--absolute-git-dir",
+    ]).pipe(Effect.option);
+    if (Option.isNone(absoluteGitDir)) return null;
+    const adminDir = path.resolve(input.worktreePath, absoluteGitDir.value);
+    // `safe.bareRepository=explicit` refuses to discover a bare repository from its own folder,
+    // so the common directory comes from the worktree, and `cwd` only has to be or discover it.
+    const commonDir = path.resolve(
+      input.worktreePath,
+      yield* gitOutput(input.worktreePath, ["rev-parse", "--git-common-dir"]),
+    );
+    if (!(yield* samePath(input.cwd, commonDir))) {
+      const cwdCommonDir = path.resolve(
+        input.cwd,
+        yield* gitOutput(input.cwd, ["rev-parse", "--git-common-dir"]),
+      );
+      if (!(yield* samePath(cwdCommonDir, commonDir))) return null;
+    }
+    const pointsBack = yield* fileSystem.readFileString(path.join(adminDir, "gitdir")).pipe(
+      // Folders, not `.git` files: a hard-linked copy of the checkout shares its `.git` file.
+      Effect.flatMap((gitdir) => {
+        const backlink = path.resolve(adminDir, gitdir.trim());
+        return path.basename(backlink) === ".git"
+          ? samePath(path.dirname(backlink), input.worktreePath)
+          : Effect.succeed(false);
+      }),
+      Effect.orElseSucceed(() => false),
+    );
+    return pointsBack &&
+      (yield* samePath(path.dirname(adminDir), path.join(commonDir, "worktrees")))
+      ? { adminDir, commonDir }
+      : null;
+  },
+);
+
 /**
  * Removing a worktree with `node_modules` in the server process would stall its other file I/O
  * for minutes. A child process removes the folder instead, or leaves it as it was and returns
@@ -181,59 +249,15 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
         ...(env === undefined ? {} : { env }),
       })
       .pipe(Effect.map((result) => result.stdout));
-  // Windows paths ignore case. Elsewhere two repositories' paths can differ only in case,
-  // so the files themselves are compared.
-  const samePath = (yield* HostProcess.isWindows)
-    ? (left: string, right: string) =>
-        Effect.all([fileSystem.realPath(left), fileSystem.realPath(right)]).pipe(
-          Effect.map(([a, b]) => a.toLowerCase() === b.toLowerCase()),
-          Effect.orElseSucceed(() => false),
-        )
-    : (left: string, right: string) =>
-        Effect.all([fileSystem.stat(left), fileSystem.stat(right)]).pipe(
-          Effect.map(
-            ([a, b]) =>
-              a.dev === b.dev &&
-              Option.isSome(a.ino) &&
-              a.ino.value === Option.getOrUndefined(b.ino),
-          ),
-          Effect.orElseSucceed(() => false),
-        );
-
-  // A registered worktree of this repository: its `.git` file names an admin
-  // directory under the common `worktrees/`, whose `gitdir` points back.
   const notAWorktree = refuse(`'${worktreePath}' is not a working tree`);
-  const adminDir = path.resolve(
+  const registered = yield* registeredWorktree({
+    operation: input.operation,
+    cwd: input.cwd,
     worktreePath,
-    (yield* gitOutput(worktreePath, ["rev-parse", "--absolute-git-dir"]).pipe(
-      Effect.mapError(() => notAWorktree),
-    )).replace(/\n$/, ""),
-  );
-  // `safe.bareRepository=explicit` refuses to discover a bare repository from its own folder,
-  // so the common directory comes from the worktree, and `cwd` only has to be or discover it.
-  const commonDir = path.resolve(
-    worktreePath,
-    (yield* gitOutput(worktreePath, ["rev-parse", "--git-common-dir"])).replace(/\n$/, ""),
-  );
-  if (!(yield* samePath(input.cwd, commonDir))) {
-    const cwdCommonDir = path.resolve(
-      input.cwd,
-      (yield* gitOutput(input.cwd, ["rev-parse", "--git-common-dir"])).replace(/\n$/, ""),
-    );
-    if (!(yield* samePath(cwdCommonDir, commonDir))) return yield* notAWorktree;
-  }
-  const pointsBack = yield* fileSystem.readFileString(path.join(adminDir, "gitdir")).pipe(
-    // Folders, not `.git` files: a hard-linked copy of the checkout shares its `.git` file.
-    Effect.flatMap((gitdir) => {
-      const backlink = path.resolve(adminDir, gitdir.trim());
-      return path.basename(backlink) === ".git"
-        ? samePath(path.dirname(backlink), worktreePath)
-        : Effect.succeed(false);
-    }),
-    Effect.orElseSucceed(() => false),
-  );
-  if (!pointsBack || !(yield* samePath(path.dirname(adminDir), path.join(commonDir, "worktrees"))))
-    return yield* notAWorktree;
+    execute: input.execute,
+  });
+  if (registered === null) return yield* notAWorktree;
+  const { adminDir, commonDir } = registered;
   // Git counts the file's existence as a lock. T3 passes at most one
   // `--force`, which never removes a locked worktree. Anything but a
   // confirmed absence refuses.

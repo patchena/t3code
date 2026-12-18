@@ -44,6 +44,7 @@ import * as PullRequestReadCache from "../src/pullRequest/PullRequestReadCache.t
 import * as PullRequestService from "../src/pullRequest/PullRequestService.ts";
 import * as ServerSettingsService from "../src/serverSettings.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
+import * as GitVcsDriver from "../src/vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
@@ -158,6 +159,7 @@ export function makePullRequestServiceHarness(
     const layerBaseProjectService = ProjectService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
+          GitVcsDriver.layer.pipe(Layer.provide(layerServerConfig)),
           ProjectStore.layer,
           ProjectionStore.layer,
           layerEventSink,

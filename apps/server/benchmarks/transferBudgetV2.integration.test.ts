@@ -52,6 +52,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerConfig from "../src/config.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
+import * as GitVcsDriver from "../src/vcs/GitVcsDriver.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as OrchestrationCommandReceipts from "../src/persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
@@ -223,6 +224,7 @@ const makeLayerServices = (provider: ProviderDriverKind) => {
   const layerProjectService = ProjectService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        GitVcsDriver.layer.pipe(Layer.provide(layerConfig)),
         ProjectStore.layer,
         layerEnrichment,
         WorkspacePaths.layer,

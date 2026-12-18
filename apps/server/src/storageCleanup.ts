@@ -66,8 +66,10 @@ import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirect
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
+import { makeManagedWorktreePaths } from "./vcs/managedWorktreePaths.ts";
 import {
   isLinkedWorktree,
+  registeredWorktree,
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./vcs/worktreeRemoval.ts";
@@ -364,6 +366,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const managedWorktreePaths = yield* makeManagedWorktreePaths;
   const orphanSizes = new Map<string, number | null>();
 
   const isWindows = yield* HostProcess.isWindows;
@@ -1427,18 +1430,38 @@ const make = Effect.gen(function* () {
     });
     const worktreePathReason = Effect.fn("StorageCleanup.worktreePathReason")(function* (
       worktreePath: string,
+      projectRoot: string,
     ) {
       // Allow symlinked parents, never a symlinked worktree directory.
       const realPath = yield* fs.realPath(worktreePath);
       const realParent = yield* fs.realPath(path.dirname(worktreePath));
       if (realPath !== path.join(realParent, path.basename(worktreePath)))
         return "worktree is a symbolic link";
-      if (!roots.some((root) => inside(root, realPath)))
+      const inManagedRoot = roots.some((root) => inside(root, realPath));
+      if (
+        !inManagedRoot &&
+        (isWorktreeDevHome ||
+          !(yield* managedWorktreePaths.isProjectWorktreePath({
+            worktreePath,
+            projectRoot,
+            settings: serverSettings,
+          })))
+      )
         return "outside the managed worktree folder";
       const linked = yield* isLinkedWorktree(worktreePath).pipe(
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
       );
       if (!linked) return "not a linked worktree";
+      if (
+        !inManagedRoot &&
+        (yield* registeredWorktree({
+          operation: "StorageCleanup.worktreePathReason",
+          cwd: projectRoot,
+          worktreePath,
+          execute: git.execute,
+        })) === null
+      )
+        return "not a worktree of this project";
       return null;
     });
     // The project checkout passed the rule at `projectHead`; any other checkout's commits must
@@ -1479,6 +1502,7 @@ const make = Effect.gen(function* () {
     const inspectCheckout = Effect.fn("StorageCleanup.inspectCheckout")(
       function* (
         checkoutPath: string,
+        projectRoot: string,
         phase: "teardown" | "remove",
         rules: WorktreeCleanupRules,
         settingsChanged: Effect.Effect<boolean, ServerSettingsError>,
@@ -1489,7 +1513,7 @@ const make = Effect.gen(function* () {
       ) {
         const gitlinks: Gitlink[] = [];
         const reason =
-          (yield* worktreePathReason(checkoutPath)) ??
+          (yield* worktreePathReason(checkoutPath, projectRoot)) ??
           ((yield* branchChanged(checkoutPath, undefined, mergedHead))
             ? "repository or branch changed"
             : null) ??
@@ -1922,6 +1946,7 @@ const make = Effect.gen(function* () {
                     Effect.andThen(
                       inspectCheckout(
                         checkout.worktreePath,
+                        project.workspaceRoot,
                         phase,
                         settings,
                         settingsChangedSinceCheck,
@@ -1983,7 +2008,7 @@ const make = Effect.gen(function* () {
         if (taskFolder !== null && !taskFolder.projectIsWorktree) return keep(notDueReason);
         // Only the task folder's root was checked above; its checkout may already be gone.
         if (taskFolder !== null && !(yield* fs.exists(worktreePath))) return;
-        const pathReason = yield* worktreePathReason(worktreePath);
+        const pathReason = yield* worktreePathReason(worktreePath, project.workspaceRoot);
         if (pathReason !== null) return keep(pathReason);
         if (yield* containsProjectRoot(worktreePaths, [project, ...snapshot.projects]))
           return keep("contains a project checkout");
@@ -2218,7 +2243,7 @@ const make = Effect.gen(function* () {
         yield* withWorkspaceLease(
           worktreePath,
           Effect.gen(function* () {
-            const pathReason = yield* worktreePathReason(worktreePath);
+            const pathReason = yield* worktreePathReason(worktreePath, project.workspaceRoot);
             if (pathReason !== null) return keep(pathReason);
             const blockedWhileMeasuring = yield* blockedSinceCheck();
             if (blockedWhileMeasuring !== null) return keep(blockedWhileMeasuring);

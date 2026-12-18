@@ -22,7 +22,8 @@ import * as Schema from "effect/Schema";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ServerConfig from "../config.ts";
 import type * as ServerSettings from "../serverSettings.ts";
-import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { makeManagedWorktreePaths } from "../vcs/managedWorktreePaths.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   withCheckpointRestoreReservation,
@@ -118,6 +119,7 @@ export const layer: Layer.Layer<
   never,
   | CheckpointServiceV2
   | GitWorkflowService.GitWorkflowService
+  | GitVcsDriver.GitVcsDriver
   | EventSinkV2
   | IdAllocator.IdAllocatorV2
   | ProjectionStoreV2
@@ -145,7 +147,7 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const taskFolders = yield* TaskFolders.TaskFolders;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-    const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+    const managedWorktreePaths = yield* makeManagedWorktreePaths;
 
     // Merges `from` into `to` by renaming; an entry `to` already has stays as it is there.
     const moveMissingEntries = Effect.fn("orchestrationV2.checkpointRollback.moveMissingEntries")(
@@ -342,13 +344,16 @@ export const layer: Layer.Layer<
           restoreFiles &&
           (yield* fileSystem.exists(worktreePath)) &&
           !(yield* fileSystem.exists(path.join(worktreePath, ".git")));
-        if (
-          (leftover || !(yield* fileSystem.exists(worktreePath))) &&
-          (yield* isManagedWorktreePath(worktreePath))
-        ) {
-          yield* ensureProviderCanOpen;
+        if (leftover || !(yield* fileSystem.exists(worktreePath))) {
           const project = yield* projects.get(context.thread.projectId);
-          if (Option.isSome(project)) {
+          if (
+            Option.isSome(project) &&
+            (yield* managedWorktreePaths.isManagedWorktreePath({
+              worktreePath,
+              projectRoot: project.value.workspaceRoot,
+            }))
+          ) {
+            yield* ensureProviderCanOpen;
             const recreate = gitWorkflow
               .pruneWorktrees({ cwd: project.value.workspaceRoot })
               .pipe(

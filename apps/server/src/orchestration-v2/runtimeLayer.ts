@@ -117,6 +117,7 @@ const layerLegacyV1ThreadImporterProvided = LegacyV1ThreadImporter.layer.pipe(
 export const layerProjectService = ProjectService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      GitVcsDriver.layer,
       ProjectStore.layer,
       ProjectionStore.layer,
       layerEventSink,
@@ -180,6 +181,7 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      GitVcsDriver.layer,
       BackgroundCompactionService.layer,
       layerContextHandoffServiceProvided,
       layerEventSink,
@@ -204,6 +206,7 @@ const layerRuntimeRequestServiceProvided = RuntimeRequestService.layer.pipe(
 const layerCheckpointRollbackServiceProvided = CheckpointRollbackService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      GitVcsDriver.layer,
       ProjectStore.layer,
       layerCheckpointServiceProvided,
       layerEventSink,
@@ -421,7 +424,7 @@ const layerLeaves = Layer.mergeAll(
   CommandOutputHub.layer.pipe(Layer.provide(Layer.merge(layerEventSink, ProjectionStore.layer))),
   TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
   // Terminal launch restores through it, so turn start still runs setup.
-  layerThreadWorktreeRestore,
+  layerThreadWorktreeRestore.pipe(Layer.provide(GitVcsDriver.layer)),
 );
 
 export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));

@@ -249,6 +249,7 @@ const makeRealGitRollbackLayer = (options: {
           IdAllocator.layer,
           layerNoTaskFolders,
           workflowLayer,
+          gitDriverLayer,
           projectStoreLayer,
           runtimeLayer,
           checkpointsLayer,
@@ -600,6 +601,42 @@ it.effect("counts another thread's checkpoint scope folders as shared", () =>
         }),
       ),
     );
+    assert.isFalse(yield* check);
+  }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
+);
+
+it.effect("treats a worktree nested in another thread's checkout as its own workspace", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const main = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-in-project-" }),
+    );
+    const storage = path.join(main, ".worktrees");
+    const restored = path.join(storage, "feature");
+    yield* fileSystem.makeDirectory(path.join(main, ".git"));
+    yield* fileSystem.makeDirectory(restored, { recursive: true });
+    yield* fileSystem.writeFileString(path.join(restored, ".git"), "gitdir: elsewhere\n");
+    const check = checkIsolated(
+      { id: ThreadId.make("restore-in-project"), worktreePath: restored },
+      { cwd: restored },
+    );
+    const seedOther = (id: string, worktreePath: string) =>
+      projections.apply(
+        threadCreatedEvent(
+          `seed:in-project:${id}`,
+          makeThread(ThreadId.make(id), NOW, {
+            projectId: ProjectId.make("restore-project"),
+            worktreePath,
+          }),
+        ),
+      );
+
+    yield* seedOther("restore-in-project-main", main);
+    assert.isTrue(yield* check);
+    // The storage folder itself is no checkout, so a thread there still shares the worktree.
+    yield* seedOther("restore-in-project-storage", storage);
     assert.isFalse(yield* check);
   }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
 );

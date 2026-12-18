@@ -46,6 +46,10 @@ import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { dedupeRemoteBranchesWithLocalMatches, refSearchMatches } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import {
+  isGitDirectoryName,
+  parseRelativeWorktreesDirectory,
+} from "@t3tools/shared/worktreesDirectory";
 import { compactTraceAttributes } from "@t3tools/shared/observability";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { resolveSpawnCommand, runsGitWithoutConsole } from "@t3tools/shared/shell";
@@ -66,7 +70,9 @@ import {
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
+import { parseWorktreeList } from "./worktreeList.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
+import { makeRealLocation } from "../realLocation.ts";
 import {
   parseRemoteNames,
   parseRemoteNamesInGitOrder,
@@ -464,34 +470,13 @@ function paginateBranches(input: {
 
 function parseWorktreeBranchPaths(stdout: string): ReadonlyMap<string, string> {
   const worktreePaths = new Map<string, string>();
-  let currentPath: string | null = null;
-  let currentBranch: string | null = null;
-  let currentPrunable = false;
-
-  const flush = () => {
-    if (currentPath !== null && currentBranch !== null && !currentPrunable) {
-      worktreePaths.set(currentBranch, currentPath);
-    }
-    currentPath = null;
-    currentBranch = null;
-    currentPrunable = false;
-  };
-
-  for (const field of stdout.split("\0")) {
-    if (field === "") {
-      flush();
-    } else if (field.startsWith("worktree ")) {
-      currentPath = field.slice("worktree ".length);
-    } else if (field.startsWith("branch refs/heads/")) {
-      currentBranch = field.slice("branch refs/heads/".length);
-    } else if (field === "prunable" || field.startsWith("prunable ")) {
-      currentPrunable = true;
-    }
+  for (const entry of parseWorktreeList(stdout)) {
+    if (entry.branch !== null && !entry.prunable) worktreePaths.set(entry.branch, entry.path);
   }
-  flush();
-
   return worktreePaths;
 }
+
+const escapeGitIgnoreSegment = (segment: string) => segment.replace(/[[\]*?\\]/g, "\\$&");
 
 function splitNullSeparatedPaths(input: string, truncated: boolean): string[] {
   const parts = input.split("\0");
@@ -9174,6 +9159,299 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  const realLocation = makeRealLocation(fileSystem, path);
+  const isSymbolicLink = (target: string) =>
+    fileSystem.readLink(target).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+  const ignoreAlreadyExists = <R>(effect: Effect.Effect<void, PlatformError.PlatformError, R>) =>
+    effect.pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "AlreadyExists",
+        () => Effect.void,
+      ),
+    );
+
+  const readWorktreeEntries = Effect.fn("readWorktreeEntries")(function* (
+    operation: string,
+    cwd: string,
+  ) {
+    const result = yield* executeWorktreeList(operation, cwd, []);
+    const entries = parseWorktreeList(result.stdout);
+    if (
+      result.stdoutTruncated ||
+      entries.length === 0 ||
+      entries.some((entry) => !path.isAbsolute(entry.path))
+    ) {
+      return yield* new GitCommandError({
+        ...gitCommandContext({ operation, cwd, args: ["worktree", "list", "--porcelain"] }),
+        detail: "Could not read this repository's worktrees.",
+      });
+    }
+    return entries;
+  });
+
+  const resolveMainCheckout = Effect.fn("resolveMainCheckout")(function* (
+    cwd: string,
+    commonDir: string | null,
+  ): Effect.fn.Return<GitVcsDriver.MainCheckout | null, GitCommandError> {
+    if (commonDir === null) return null;
+    const operation = "GitVcsDriver.readMainCheckout";
+    const [first] = yield* readWorktreeEntries(operation, cwd);
+    if (first === undefined || first.bare) return null;
+    const real = yield* realLocation(first.path);
+    if (real !== commonDir) return { listed: first.path, real };
+    const read = (flag: string) =>
+      runGitStdout(operation, cwd, ["rev-parse", "--path-format=absolute", flag]).pipe(
+        Effect.map((output) => output.replace(/\r?\n$/, "")),
+      );
+    if ((yield* realLocation(yield* read("--absolute-git-dir"))) !== commonDir) {
+      return yield* new GitCommandError({
+        operation,
+        command: "git worktree list",
+        cwd,
+        detail:
+          "This worktree's repository keeps its Git data outside its main checkout, so Git cannot report where the main checkout is. Add the main checkout as the project instead.",
+      });
+    }
+    const listed = yield* read("--show-toplevel");
+    return { listed, real: yield* realLocation(listed) };
+  });
+
+  const readMainCheckout: GitVcsDriver.GitVcsDriver["Service"]["readMainCheckout"] = Effect.fn(
+    "GitVcsDriver.readMainCheckout",
+  )(function* (cwd) {
+    return yield* resolveMainCheckout(cwd, yield* readGitCommonDir(cwd));
+  });
+
+  const readProjectWorktreesRoot = Effect.fn("readProjectWorktreesRoot")(function* (
+    operation: string,
+    cwd: string,
+    setting: string,
+    commonDir: Effect.Effect<string | null, GitCommandError>,
+  ) {
+    const fail = (detail: string) =>
+      new GitCommandError({ operation, command: "git worktree add", cwd, detail });
+    const segments = parseRelativeWorktreesDirectory(setting);
+    if (segments === null) {
+      return yield* fail(
+        `The worktree location "${setting}" must be a folder inside the project, like .claude/worktrees, or an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.`,
+      );
+    }
+    const main = yield* resolveMainCheckout(cwd, yield* commonDir);
+    if (main === null) {
+      return yield* fail(
+        `The worktree location "${setting}" is inside the project, but this repository has no main checkout to hold it. Use an absolute folder in Settings → Worktrees.`,
+      );
+    }
+    return { main, segments };
+  });
+
+  const ensureLocallyIgnored = Effect.fn("ensureLocallyIgnored")(function* (
+    main: string,
+    storage: ReadonlyArray<string>,
+    refuse: (detail: string, cause?: unknown) => GitCommandError,
+  ) {
+    const output = yield* runGitStdout("GitVcsDriver.createWorktree.excludePath", main, [
+      "rev-parse",
+      "--git-path",
+      "info/exclude",
+    ]);
+    const reported = output.replace(/\r?\n$/, "");
+    if (reported === "") return yield* refuse("Git did not report its info/exclude path.");
+    const excludePath = path.resolve(main, reported);
+    const infoDirectory = path.dirname(excludePath);
+    yield* fileSystem.makeDirectory(infoDirectory).pipe(
+      ignoreAlreadyExists,
+      Effect.mapError((cause) => refuse("Could not create Git's info folder.", cause)),
+    );
+    if ((yield* isSymbolicLink(infoDirectory)) || (yield* isSymbolicLink(excludePath))) {
+      return yield* refuse("Git's info/exclude is a link. T3 Code will not write through it.");
+    }
+    const existing = yield* fileSystem.readFileString(excludePath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(""),
+      ),
+      Effect.mapError((cause) => refuse("Could not read Git's info/exclude.", cause)),
+    );
+    const pattern = `/${storage.map(escapeGitIgnoreSegment).join("/")}/`;
+    if (existing.split(/\r?\n/).includes(pattern)) return;
+    const separator = existing === "" || existing.endsWith("\n") ? "" : "\n";
+    yield* fileSystem
+      .writeFileString(excludePath, `${separator}${pattern}\n`, { flag: "a" })
+      .pipe(Effect.mapError((cause) => refuse("Could not update Git's info/exclude.", cause)));
+  });
+
+  const refuseTrackedStorage = Effect.fn("refuseTrackedStorage")(function* (
+    main: string,
+    storage: ReadonlyArray<string>,
+    refuse: (detail: string, cause?: unknown) => GitCommandError,
+  ) {
+    const storagePath = storage.join("/");
+    const ancestors = storage.slice(0, -1).map((_, index) => storage.slice(0, index + 1).join("/"));
+    const tracked = yield* Effect.forEach([...ancestors, storagePath], (prefix) =>
+      executeGit(
+        "GitVcsDriver.createWorktree.trackedCollisions",
+        main,
+        [
+          "ls-files",
+          "-z",
+          "--cached",
+          "--",
+          `:(literal,icase)${prefix}`,
+          ...(prefix === storagePath ? [] : [`:(exclude,literal,icase)${prefix}/`]),
+        ],
+        { env: { GIT_LITERAL_PATHSPECS: "0" } },
+      ),
+    );
+    if (
+      tracked.some(
+        (result) => result.stdoutTruncated || splitNullSeparatedGitStdoutPaths(result).length > 0,
+      )
+    ) {
+      return yield* refuse(
+        `The project tracks files at ${storagePath}. Choose a worktree folder Git does not track.`,
+      );
+    }
+  });
+
+  const createIgnoredStorage = Effect.fn("createIgnoredStorage")(function* (
+    main: string,
+    storage: ReadonlyArray<string>,
+    refuse: (detail: string, cause?: unknown) => GitCommandError,
+  ) {
+    const storagePath = storage.join("/");
+    let current = main;
+    for (const segment of storage) {
+      current = path.join(current, segment);
+      yield* fileSystem.makeDirectory(current).pipe(
+        ignoreAlreadyExists,
+        Effect.mapError((cause) => refuse(`Could not create ${storagePath}.`, cause)),
+      );
+      const real = yield* fileSystem.realPath(current).pipe(Effect.option);
+      const info = yield* fileSystem.stat(current).pipe(Effect.option);
+      if (
+        Option.isNone(real) ||
+        real.value !== current ||
+        Option.isNone(info) ||
+        info.value.type !== "Directory"
+      ) {
+        return yield* refuse(
+          `${storagePath} passes through a link or a file. T3 Code only creates worktrees in plain folders inside the project.`,
+        );
+      }
+      if (
+        yield* fileSystem.exists(path.join(current, ".git")).pipe(Effect.orElseSucceed(() => true))
+      ) {
+        return yield* refuse(
+          `${storagePath} passes through another repository or worktree. Choose another folder.`,
+        );
+      }
+    }
+
+    yield* withSharedConfigLock(main, ensureLocallyIgnored(main, storage, refuse));
+    const ignored = yield* executeGit(
+      "GitVcsDriver.createWorktree.checkIgnore",
+      main,
+      ["check-ignore", "-q", "--no-index", "--", storagePath],
+      { allowNonZeroExit: true },
+    );
+    if (ignored.exitCode !== 0) {
+      return yield* refuse(
+        ignored.exitCode === 1
+          ? `The project's ignore rules re-include ${storagePath}, so its worktrees would be committed as nested repositories. Remove that rule or choose another folder.`
+          : `Could not confirm that Git ignores ${storagePath}.`,
+      );
+    }
+    return current;
+  });
+
+  const guardWorktreeDestination = Effect.fn("guardWorktreeDestination")(function* (
+    cwd: string,
+    worktreePath: string,
+    mainCheckout: GitVcsDriver.MainCheckout | null,
+  ) {
+    const refuse = (detail: string, cause?: unknown) =>
+      new GitCommandError({
+        operation: "GitVcsDriver.createWorktree",
+        command: "git worktree add",
+        cwd,
+        detail,
+        ...(cause === undefined ? {} : { cause }),
+      });
+    const lexical = path.resolve(cwd, worktreePath);
+    const destination = yield* realLocation(lexical);
+    if (mainCheckout === null) return;
+    const { real: main, listed: listedMain } = mainCheckout;
+    const relative = isPathWithinRoot(main, lexical)
+      ? path.relative(main, lexical)
+      : isPathWithinRoot(listedMain, lexical)
+        ? path.relative(listedMain, lexical)
+        : isPathWithinRoot(main, destination)
+          ? path.relative(main, destination)
+          : null;
+    if (relative === null) return;
+    if (worktreePath.split(/[\\/]/).includes("..")) {
+      return yield* refuse("Choose a worktree path without parent-directory traversal.");
+    }
+    const [, ...linkedEntries] = yield* readWorktreeEntries(
+      "GitVcsDriver.createWorktree.listWorktrees",
+      cwd,
+    );
+    const linked = yield* Effect.forEach(linkedEntries, (entry) => realLocation(entry.path));
+    if (linked.some((checkout) => isPathWithinRoot(checkout, destination))) {
+      return yield* refuse(
+        "The worktree folder is inside another worktree. Choose another folder.",
+      );
+    }
+    const segments = relative.split(path.sep);
+    const storage = segments.length > 1 ? segments.slice(0, -1) : segments;
+    if (
+      parseRelativeWorktreesDirectory(storage.join("/")) === null ||
+      isGitDirectoryName(segments.at(-1) ?? "")
+    ) {
+      return yield* refuse(
+        "A worktree inside the project must sit in a plain subfolder, like .claude/worktrees.",
+      );
+    }
+    yield* refuseTrackedStorage(main, storage, refuse);
+    const available = yield* fileSystem.readDirectory(lexical).pipe(
+      Effect.map((entries) => entries.length === 0),
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(true),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+    if (!available || (yield* isSymbolicLink(lexical))) {
+      return yield* refuse("The worktree folder already exists. Choose another branch or folder.");
+    }
+    yield* createIgnoredStorage(main, storage, refuse);
+  });
+
+  const prepareProjectWorktreesDirectory: GitVcsDriver.GitVcsDriver["Service"]["prepareProjectWorktreesDirectory"] =
+    Effect.fn("GitVcsDriver.prepareProjectWorktreesDirectory")(function* (input) {
+      const operation = "GitVcsDriver.prepareProjectWorktreesDirectory";
+      const { main, segments } = yield* readProjectWorktreesRoot(
+        operation,
+        input.cwd,
+        input.worktreesDirectory,
+        readGitCommonDir(input.cwd),
+      );
+      const refuse = (detail: string, cause?: unknown) =>
+        new GitCommandError({
+          operation,
+          command: "git worktree add",
+          cwd: input.cwd,
+          detail,
+          ...(cause === undefined ? {} : { cause }),
+        });
+      yield* refuseTrackedStorage(main.real, segments, refuse);
+      return yield* createIgnoredStorage(main.real, segments, refuse);
+    });
+
   const createWorktree = Effect.fn("createWorktree")(function* (
     input: VcsCreateWorktreeInput,
     options: GitVcsDriver.CreateWorktreeOptions | undefined,
@@ -9208,22 +9486,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     const targetBranch = input.newRefName ?? input.refName;
     const resolveWorktreePath = Effect.gen(function* () {
-      if (input.path != null) return input.path;
-      // Resolve sub/.. before taking the basename.
-      const repoName = path.basename(path.resolve(input.cwd));
-      const parentDir = resolveWorktreesDirectory(
-        options?.worktreesDirectory ?? "",
+      if (input.path != null) return { path: input.path, projectMain: null };
+      const setting = options?.worktreesDirectory ?? "";
+      const absoluteParent = resolveWorktreesDirectory(
+        setting,
         worktreesDir,
         path,
         yield* HostProcess.HomeDirectory,
       );
-      if (parentDir === null) {
-        return yield* new GitCommandError({
-          operation: "GitVcsDriver.createWorktree",
-          command: "git worktree add",
-          cwd: input.cwd,
-          detail: `The worktree location "${options?.worktreesDirectory}" must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.`,
-        });
+      let parentDir: string;
+      let projectMain: GitVcsDriver.MainCheckout | null = null;
+      if (absoluteParent === null) {
+        const project = yield* readProjectWorktreesRoot(
+          "GitVcsDriver.createWorktree",
+          input.cwd,
+          setting,
+          resolveCommonDir,
+        );
+        projectMain = project.main;
+        parentDir = path.join(project.main.real, ...project.segments);
+      } else {
+        // Resolve sub/.. before taking the basename.
+        parentDir = path.join(absoluteParent, path.basename(path.resolve(input.cwd)));
       }
       const identity = `${yield* resolveCommonDir}\0${targetBranch}`;
       const hash = yield* digest.digest(Digest.sha256, new TextEncoder().encode(identity));
@@ -9233,15 +9517,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (Buffer.byteLength(prefix + character) > 23) break;
         prefix += character;
       }
-      const basePath = path.join(parentDir, repoName, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
-      return basePath;
+      return {
+        path: path.join(parentDir, `${prefix}-${Hex.encode(hash).slice(0, 16)}`),
+        projectMain,
+      };
     });
     const newRefName = input.newRefName;
     // Read sparse patterns before the branch exists so a missing pattern file leaves nothing behind.
     // Older Git still creates worktrees normally, but cannot prove ownership for cancellation.
-    const { rawWorktreePath, sparsePatterns, addHelp } = yield* Effect.all(
+    const { resolved, sparsePatterns, addHelp } = yield* Effect.all(
       {
-        rawWorktreePath: resolveWorktreePath,
+        resolved: resolveWorktreePath,
         sparsePatterns: readWorktreeSparsePatterns(input.cwd, input.refName),
         addHelp: newRefName
           ? executeGit(
@@ -9299,6 +9585,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const worktreePath = yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${targetBranch}`,
       Effect.gen(function* () {
+        // Later steps run git inside the worktree, so resolve a relative path the way
+        // worktree add does.
+        let worktreePath = path.resolve(input.cwd, resolved.path);
+        if (input.path == null) {
+          // The name is stable per branch, so a folder left by an earlier worktree must not block it.
+          const basePath = worktreePath;
+          for (
+            let suffix = 2;
+            yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false));
+            suffix++
+          ) {
+            worktreePath = `${basePath}-${suffix}`;
+          }
+        }
+        if (input.path != null || resolved.projectMain !== null) {
+          yield* guardWorktreeDestination(
+            input.cwd,
+            input.path ?? worktreePath,
+            resolved.projectMain ??
+              (yield* resolveMainCheckout(input.cwd, yield* resolveCommonDir)),
+          );
+        }
         if (newRefName) {
           // Kept apart from the checkout so the shared-config lock only covers the tracking write.
           yield* createBranchAt(
@@ -9314,20 +9622,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             Effect.andThen(progress?.onBranchCreated?.() ?? Effect.void),
             Effect.uninterruptible,
           );
-        }
-        // Later steps run git inside the worktree, so resolve a relative path the way
-        // worktree add does.
-        let worktreePath = path.resolve(input.cwd, rawWorktreePath);
-        if (input.path == null) {
-          // The name is stable per branch, so a folder left by an earlier worktree must not block it.
-          const basePath = worktreePath;
-          for (
-            let suffix = 2;
-            yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false));
-            suffix++
-          ) {
-            worktreePath = `${basePath}-${suffix}`;
-          }
         }
         const stockCheckout = executeGitWithStableDiagnostics(
           "GitVcsDriver.createWorktree",
@@ -10548,6 +10842,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.ensuring(invalidateWorktreeCreationCaches(input.cwd, resolveCommonDir)),
       );
     }),
+    prepareProjectWorktreesDirectory,
+    readMainCheckout,
     updateWorktreeSubmodules,
     clearWorktreeCheckoutCache: checkoutCache?.clear ?? Effect.void,
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {

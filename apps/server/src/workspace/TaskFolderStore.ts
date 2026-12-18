@@ -10,6 +10,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
+import { makeRealLocation } from "../realLocation.ts";
+
 /**
  * The record of each task folder. Reads live here so the services that only need to know where a
  * thread works do not depend on Git; `TaskFolders` owns every change.
@@ -43,16 +45,7 @@ const make = Effect.gen(function* () {
   const failed = (cause: unknown) =>
     new TaskFolderError({ operation: "read", detail: "Could not read task folders.", cause });
 
-  // What Git and sandboxes resolve a path to: the nearest real ancestor plus what is missing.
-  const realLocation = (target: string): Effect.Effect<string> =>
-    fileSystem.realPath(target).pipe(
-      Effect.catch(() => {
-        const parent = path.dirname(target);
-        return parent === target
-          ? Effect.succeed(target)
-          : Effect.map(realLocation(parent), (real) => path.join(real, path.basename(target)));
-      }),
-    );
+  const realLocation = makeRealLocation(fileSystem, path);
 
   const ancestors = (target: string) => {
     const result = [target];

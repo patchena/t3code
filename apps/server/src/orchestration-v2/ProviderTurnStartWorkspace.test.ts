@@ -46,13 +46,15 @@ const layerRestore = WorktreeRestore.layerThreadWorktreeRestore.pipe(
   ),
 );
 
-const layerTest = layerRestore.pipe(
-  Layer.provideMerge(ProjectStore.layer),
-  Layer.provideMerge(layerRealGit),
-  Layer.provideMerge(ServerSettings.layerTest()),
-  Layer.provideMerge(SqlitePersistence.layerMemory),
-  Layer.provideMerge(NodeServices.layer),
-);
+const layerTestWith = (settings?: Parameters<typeof ServerSettings.layerTest>[0]) =>
+  layerRestore.pipe(
+    Layer.provideMerge(ProjectStore.layer),
+    Layer.provideMerge(layerRealGit),
+    Layer.provideMerge(ServerSettings.layerTest(settings)),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(NodeServices.layer),
+  );
+const layerTest = layerTestWith();
 
 const registerProject = Effect.fn("WorktreeRecovery.registerProject")(function* (
   workspaceRoot: string,
@@ -330,6 +332,48 @@ it.effect(
       yield* restore.restore({ ...thread, worktreePath });
       assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "recreates a cleaned in-project worktree after a settings reset, only in its own project",
+  () =>
+    Effect.gen(function* () {
+      const { fs, path, baseDir, workspaceRoot, git, restore, thread } = yield* fixture;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const other = path.join(baseDir, "other");
+      yield* fs.makeDirectory(other);
+      yield* git(other, ["init", "-b", "main"]);
+      yield* git(other, ["config", "user.name", "Test"]);
+      yield* git(other, ["config", "user.email", "test@example.com"]);
+      yield* git(other, ["commit", "--allow-empty", "-m", "base"]);
+      const { worktree } = yield* driver.createWorktree(
+        { cwd: workspaceRoot, refName: "main", newRefName: "feature/restore", path: null },
+        { worktreesDirectory: ".claude/worktrees" },
+      );
+      const storage = path.join(yield* fs.realPath(workspaceRoot), ".claude", "worktrees");
+      assert.equal(path.dirname(worktree.path), storage);
+      yield* fs.writeFileString(path.join(worktree.path, "thread.txt"), "thread work");
+      yield* git(worktree.path, ["add", "."]);
+      yield* git(worktree.path, ["commit", "-m", "thread tip"]);
+      const threadTip = yield* git(worktree.path, ["rev-parse", "HEAD"]);
+      // Cleanup removed the folder and Git's record of it; only the thread remembers the path.
+      yield* fs.remove(worktree.path, { recursive: true });
+      yield* git(workspaceRoot, ["worktree", "prune"]);
+      const foreign = path.join(other, ".claude", "worktrees", path.basename(worktree.path));
+
+      yield* restore.restore({ ...thread, worktreePath: foreign });
+      assert.isFalse(yield* fs.exists(foreign));
+      yield* restore.restore({ ...thread, worktreePath: worktree.path });
+      assert.equal(yield* git(worktree.path, ["branch", "--show-current"]), "feature/restore");
+      assert.equal(yield* git(worktree.path, ["rev-parse", "HEAD"]), threadTip);
+    }).pipe(
+      Effect.provide(
+        layerTestWith({
+          worktreesDirectory: "",
+          previousWorktreesDirectories: [".claude/worktrees"],
+        }),
+      ),
+    ),
 );
 
 it.effect("recreates missing Scratch folders only in the Scratch root", () =>

@@ -48,6 +48,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
@@ -318,6 +319,7 @@ const makeImporter = Effect.fn(function* (
   const layerProjectService = ProjectService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        GitVcsDriver.layer.pipe(Layer.provide(layerConfig)),
         layerProjectStore,
         layerSeedProject,
         Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),

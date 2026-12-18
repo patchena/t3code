@@ -176,6 +176,11 @@ export interface CreateWorktreeProgress {
   }) => Effect.Effect<void, never>;
 }
 
+export interface MainCheckout {
+  readonly listed: string;
+  readonly real: string;
+}
+
 export interface CreateWorktreeOptions {
   readonly progress?: CreateWorktreeProgress;
   /** Null or omitted defers to the checkout's t3.json. */
@@ -528,6 +533,11 @@ export class GitVcsDriver extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
+    readonly readMainCheckout: (cwd: string) => Effect.Effect<MainCheckout | null, GitCommandError>;
+    readonly prepareProjectWorktreesDirectory: (input: {
+      readonly cwd: string;
+      readonly worktreesDirectory: string;
+    }) => Effect.Effect<string, GitCommandError>;
     /**
      * Checks out a worktree's submodules as worktree creation does, honoring the same setting.
      * Best effort: a failure is logged and leaves them incomplete.

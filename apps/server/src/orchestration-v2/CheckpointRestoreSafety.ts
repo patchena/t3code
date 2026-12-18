@@ -43,6 +43,14 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
         (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`))
       );
     };
+    const hasGitEntry = (folder: string) => fileSystem.exists(path.join(folder, ".git"));
+    const separateCheckouts = Effect.fnUntraced(function* (outer: string, inner: string) {
+      if (outer === inner || !(yield* hasGitEntry(outer))) return false;
+      for (let current = inner; current !== outer; current = path.dirname(current)) {
+        if (yield* hasGitEntry(current)) return true;
+      }
+      return false;
+    });
     const worktreePath = thread.worktreePath;
     let shared = worktreePath == null;
     if (!shared && worktreePath !== null) {
@@ -215,12 +223,18 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
             if (checkedPaths.has(candidate)) continue;
             checkedPaths.add(candidate);
             const otherCwd = yield* resolve(candidate);
-            if (
-              restored.some((folder) => contains(folder, otherCwd) || contains(otherCwd, folder))
-            ) {
-              shared = true;
-              break;
+            for (const folder of restored) {
+              const overlap = contains(folder, otherCwd)
+                ? { outer: folder, inner: otherCwd }
+                : contains(otherCwd, folder)
+                  ? { outer: otherCwd, inner: folder }
+                  : null;
+              if (overlap !== null && !(yield* separateCheckouts(overlap.outer, overlap.inner))) {
+                shared = true;
+                break;
+              }
             }
+            if (shared) break;
           }
           if (shared) break;
         }
