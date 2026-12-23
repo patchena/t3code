@@ -330,6 +330,7 @@ type TestClaudeCapabilities = {
   readonly apiProvider: string | undefined;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly models?: ReadonlyArray<ModelInfo>;
+  readonly ultracode?: { readonly model: string; readonly available: boolean };
 };
 
 function claudeCapabilities(overrides: Partial<TestClaudeCapabilities> = {}) {
@@ -3499,6 +3500,38 @@ it.layer(
         assert.strictEqual(status.version, "2.1.0");
         assert.strictEqual(status.status, "ready");
       }),
+    );
+
+    it.effect("offers Ultracode only while Claude Code can turn it on", () =>
+      Effect.gen(function* () {
+        const check = (model: string, available: boolean) =>
+          checkClaudeProviderStatus(
+            defaultClaudeSettings,
+            claudeCapabilities({ ultracode: { model, available } }),
+            { ANTHROPIC_BASE_URL: "" },
+          );
+        const available = yield* check("claude-opus-5-6", true);
+        const unavailable = yield* check("claude-opus-5-6", false);
+        // A probe model without Ultracode support says nothing about the other models.
+        const unsupported = yield* check("claude-sonnet-4-6", false);
+        const ultracodeModels = (models: typeof available.models) =>
+          models.filter((model) =>
+            model.capabilities?.optionDescriptors?.some(
+              (descriptor) => descriptor.id === "ultracode",
+            ),
+          ).length;
+        assert.isAbove(ultracodeModels(available.models), 0);
+        assert.strictEqual(ultracodeModels(unavailable.models), 0);
+        assert.strictEqual(ultracodeModels(unsupported.models), ultracodeModels(available.models));
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "2.1.0\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
     );
 
     it.effect("adds models Claude Code reports that the catalog does not know", () =>

@@ -78,6 +78,8 @@ import {
   formatClaudeVersionUpgradeMessage,
   resolveClaudeModelsForVersion,
   resolveClaudeUpdateRequiredModels,
+  getClaudeCatalogModelCapabilities,
+  withoutUltracodeToggle,
   withUltracodeToggle,
 } from "./ClaudeModelCatalog.ts";
 
@@ -351,6 +353,8 @@ export type ClaudeCapabilitiesProbe = {
   readonly effortCapSources?: ReadonlyArray<ClaudeEffortCapSource>;
   /** `ANTHROPIC_BASE_URL` in Claude Code's merged settings (or the launch --settings one when unavailable), so launch and managed settings rank as the CLI ranks them. */
   readonly settingsBaseUrl?: string;
+  /** Whether Claude Code can turn Ultracode on for the probe session's model. */
+  readonly ultracode?: { readonly model: string; readonly available: boolean };
 };
 
 function claudeEffectiveBaseUrl(settings: { readonly effective?: unknown } | undefined) {
@@ -371,8 +375,20 @@ type ClaudeSettingsQuery = {
   readonly getSettings?: () => Promise<{
     readonly effective?: unknown;
     readonly sources?: unknown;
+    readonly applied?: unknown;
   }>;
 };
+
+function parseClaudeUltracode(applied: unknown): ClaudeCapabilitiesProbe["ultracode"] {
+  if (!applied || typeof applied !== "object") return undefined;
+  const { model, ultracodeAvailable } = applied as {
+    readonly model?: unknown;
+    readonly ultracodeAvailable?: unknown;
+  };
+  return typeof model === "string" && typeof ultracodeAvailable === "boolean"
+    ? { model, available: ultracodeAvailable }
+    : undefined;
+}
 
 function parseClaudeMaxEffortLevel(value: unknown): ClaudeEffortLevel | undefined {
   return CLAUDE_EFFORT_LEVELS.find((level) => level === value);
@@ -718,6 +734,7 @@ const probeClaudeCapabilities = (
         const settings =
           settingsResult && Result.isSuccess(settingsResult) ? settingsResult.success : undefined;
         const effortCapSources = parseClaudeEffortCapSources(settings);
+        const ultracode = parseClaudeUltracode(settings?.applied);
         // Without the CLI's merged settings, the launch endpoint still outranks user files and env.
         const settingsBaseUrl = settings ? claudeEffectiveBaseUrl(settings) : launchBaseUrl;
         const account = init.account as
@@ -740,6 +757,7 @@ const probeClaudeCapabilities = (
           ...(usage ? { usage, usageCheckedAt } : {}),
           ...(effortCapSources ? { effortCapSources } : {}),
           ...(settingsBaseUrl === undefined ? {} : { settingsBaseUrl }),
+          ...(ultracode ? { ultracode } : {}),
         } satisfies ClaudeCapabilitiesProbe;
       }).pipe(
         Effect.tap(() =>
@@ -941,7 +959,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     claudeSettings.customModels,
     capabilities?.models,
   );
-  const models = capClaudeCatalogEffort(
+  const cappedModels = capClaudeCatalogEffort(
     modelCatalog,
     claudeProviderModels(
       [...resolveClaudeModelsForVersion(modelCatalog, parsedVersion), ...reportedModels],
@@ -949,6 +967,15 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     ),
     capabilities?.effortCapSources ?? [],
   );
+  // Availability also depends on the probe's model, so only a model that offers Ultracode proves
+  // that Claude Code turned it off for every model (dynamic workflows off).
+  const ultracodeOff =
+    capabilities?.ultracode?.available === false &&
+    getClaudeCatalogModelCapabilities(
+      modelCatalog,
+      capabilities.ultracode.model,
+    ).optionDescriptors?.some((descriptor) => descriptor.id === "ultracode");
+  const models = ultracodeOff ? withoutUltracodeToggle(cappedModels) : cappedModels;
   // Skills are scanned per project when a composer asks (probeClaudeWorkspaceSnapshot), not at startup.
   const skills: ServerProvider["skills"] = [];
   const slashCommands = [COMPACT_SLASH_COMMAND, ...(capabilities?.slashCommands ?? [])];

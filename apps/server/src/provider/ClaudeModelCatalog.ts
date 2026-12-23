@@ -108,6 +108,23 @@ export function withUltracodeToggle(
   };
 }
 
+export function withoutUltracodeToggle(
+  models: ReadonlyArray<ServerProviderModel>,
+): ReadonlyArray<ServerProviderModel> {
+  return models.map((model) => {
+    const descriptors = model.capabilities?.optionDescriptors;
+    return descriptors
+      ? {
+          ...model,
+          capabilities: {
+            ...model.capabilities,
+            optionDescriptors: descriptors.filter((descriptor) => descriptor.id !== "ultracode"),
+          },
+        }
+      : model;
+  });
+}
+
 /** Resolve the fallback on each read so its new-model badges can expire. */
 export function resolveClaudeModelCatalog(
   catalog: ModelCatalog.ProviderCatalog | undefined,

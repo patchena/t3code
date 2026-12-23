@@ -74,6 +74,11 @@ describe("descriptor helpers", () => {
       { id: "effort", value: "xhigh" },
       { id: "ultracode", value: true },
     ]);
+    // Servers hide the toggle while Claude Code cannot turn Ultracode on.
+    const withoutToggle = descriptors.filter((descriptor) => descriptor.id !== "ultracode");
+    expect(buildExplicitProviderOptionSelectionsFromDescriptors(withoutToggle, legacy)).toEqual([
+      { id: "effort", value: "xhigh" },
+    ]);
   });
 
   it("compares complete model selections independent of option ordering", () => {

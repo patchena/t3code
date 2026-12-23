@@ -217,21 +217,25 @@ export function withLegacyUltracodeEffort<
   descriptors: ReadonlyArray<ProviderOptionDescriptor> | null | undefined,
   selections: Selections,
 ): Selections | Array<ProviderOptionSelection> {
+  const effort = descriptors?.find((descriptor) => descriptor.id === "effort");
   if (
     getRawSelectionValueById(selections, "effort") !== "ultracode" ||
-    !descriptors?.some(
-      (descriptor) => descriptor.id === "ultracode" && descriptor.type === "boolean",
-    )
+    effort?.type !== "select" ||
+    effort.options.some((option) => option.id === "ultracode") ||
+    !effort.options.some((option) => option.id === "xhigh")
   ) {
     return selections;
   }
+  const hasToggle = descriptors?.some(
+    (descriptor) => descriptor.id === "ultracode" && descriptor.type === "boolean",
+  );
   return [
     ...(selections ?? []).map((selection) =>
       selection.id === "effort" && selection.value === "ultracode"
         ? { id: "effort", value: "xhigh" }
         : selection,
     ),
-    ...(getRawSelectionValueById(selections, "ultracode") === undefined
+    ...(hasToggle && getRawSelectionValueById(selections, "ultracode") === undefined
       ? [{ id: "ultracode", value: true }]
       : []),
   ];
