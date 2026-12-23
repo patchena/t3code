@@ -16,31 +16,48 @@ const answers = (...values: Array<boolean | null>) => {
   return () => values[Math.min(call++, values.length - 1)] ?? null;
 };
 
-describe("web runtime relay telemetry", () => {
+describe("web runtime relay telemetry policy", () => {
   it.each([
     {
       surface: "desktop opt-out",
       desktopBridge: { getRelayTelemetryEnabled: () => false },
+      exports: false,
     },
     {
       surface: "desktop enabled",
       desktopBridge: { getRelayTelemetryEnabled: () => true },
+      exports: false as boolean,
+    },
+    {
+      surface: "desktop enabled while this device's level is still loading",
+      desktopBridge: { getRelayTelemetryEnabled: () => true },
+      tier: null,
+      exports: false,
+    },
+    {
+      surface: "desktop enabled with this device at Off",
+      desktopBridge: { getRelayTelemetryEnabled: () => true },
+      tier: "off" as const,
+      exports: false,
     },
     {
       surface: "desktop opt-out found in the login shell",
       desktopBridge: { getRelayTelemetryEnabled: answers(null, false, true) },
+      exports: false,
     },
     {
       surface: "browser before its server has answered",
       desktopBridge: undefined,
+      exports: false,
     },
     {
       surface: "browser whose server opted out",
       desktopBridge: undefined,
       server: false,
+      exports: false,
     },
-  ])("never exports relay spans for $surface", async (surface) => {
-    const { desktopBridge } = surface;
+  ])("applies $surface before the first relay span", async (surface) => {
+    const { desktopBridge, exports } = surface;
     vi.resetModules();
     vi.stubEnv("T3CODE_TELEMETRY_ENABLED", "false");
     vi.stubEnv("T3CODE_OTEL_SDK_DISABLED", "true");
@@ -58,9 +75,10 @@ describe("web runtime relay telemetry", () => {
     // Re-import after setting runtime policy: static initialization creates the exporter layer.
     const { runtime: freshRuntime } = await import("./runtime");
     const { setDelegate } = await import("../observability/clientTracer");
-    if ("server" in surface) {
-      (await import("../cloud/publicConfig")).setServerRelayTelemetry(surface.server);
-    }
+    const publicConfig = await import("../cloud/publicConfig");
+    if ("server" in surface) publicConfig.setServerRelayTelemetry(surface.server);
+    // Relay traces also need this device's own telemetry level.
+    publicConfig.setClientTelemetryTier("tier" in surface ? surface.tier : "minimal");
     const userSpans: Array<string> = [];
 
     try {
@@ -89,6 +107,13 @@ describe("web runtime relay telemetry", () => {
       await freshRuntime.dispose();
     }
 
-    expect(fetchFn).not.toHaveBeenCalled();
+    if (exports) {
+      expect(fetchFn).toHaveBeenCalledOnce();
+      expect(String(fetchFn.mock.calls[0]?.[0])).toBe("https://telemetry.example.test/v1/traces");
+      const payload = new TextDecoder().decode(fetchFn.mock.calls[0]?.[1]?.body as Uint8Array);
+      expect(payload).toContain('"name":"relay.first-operation"');
+    } else {
+      expect(fetchFn).not.toHaveBeenCalled();
+    }
   });
 });
