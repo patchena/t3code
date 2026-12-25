@@ -2,7 +2,7 @@ import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   contextBoundaryOrdinal,
   isScheduledFreshRun,

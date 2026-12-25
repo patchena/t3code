@@ -1,13 +1,15 @@
 import { assert, it } from "@effect/vitest";
 import {
-  ComposerContextId,
   EnvironmentId,
   GuestMessageId,
   GuestShareId,
   MessageId,
-  type OrchestrationMessageContext,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ComposerContextId,
+  type OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as Effect from "effect/Effect";
 

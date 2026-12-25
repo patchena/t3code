@@ -1,13 +1,12 @@
+import { type MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
-  changesThreadGoal,
-  parseGoalCommand,
-  type MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
-  type RunId,
+  changesThreadGoal,
   isMaintenanceCommand,
-} from "@t3tools/contracts";
+  parseGoalCommand,
+} from "@t3tools/contracts/orchestrationV2";
 import type { QueuedWork } from "@t3tools/provider-core/server/mcpSession";
 import * as DateTime from "effect/DateTime";
 

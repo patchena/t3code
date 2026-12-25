@@ -1,11 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   EnvironmentId,
-  MessageId,
-  ProviderInstanceId,
   RuntimeRequestId,
   ScheduledTaskId,
-} from "@t3tools/contracts";
+  MessageId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";

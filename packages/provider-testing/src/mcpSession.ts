@@ -1,4 +1,5 @@
-import { EnvironmentId, ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 
 export const makeMcpSession = (

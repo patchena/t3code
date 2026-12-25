@@ -2,7 +2,7 @@ import type {
   ProviderAdapterSessionRuntime,
   ProviderAdapterTurnMessage,
 } from "@t3tools/provider-core/server/ProviderAdapter";
-import type { OrchestrationMessageContext } from "@t3tools/contracts";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   SKILL_MENTION_PATTERN,

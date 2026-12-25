@@ -1,6 +1,6 @@
+import { type RunId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import {
   changesThreadGoal,
-  exceededDispatchModeLimit,
   isGoalChange,
   type OrchestrationV2AppThread,
   type OrchestrationV2GoalCommand,
@@ -8,13 +8,11 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-  type ProviderInstanceId,
-  type RunId,
   runIsMaintenance,
-  ScheduledTaskId,
   startsGoal,
-  turnStartedModes,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { exceededDispatchModeLimit, turnStartedModes } from "@t3tools/contracts/providerPolicy";
 
 type UserMessageItem = Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
 type Prompt = Pick<
