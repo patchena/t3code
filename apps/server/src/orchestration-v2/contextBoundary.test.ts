@@ -17,8 +17,10 @@ import * as DateTime from "effect/DateTime";
 
 import {
   contextBoundaryOrdinal,
-  providerThreadsRetiredByCompaction,
   scheduledRunTaskId,
+} from "@t3tools/shared/conversationProviderThread";
+import {
+  providerThreadsRetiredByCompaction,
   turnItemsSinceContextBoundary,
 } from "./contextBoundary.ts";
 
@@ -109,6 +111,15 @@ describe("scheduledRunTaskId", () => {
       scheduledRunTaskId(run(2, "running"), [prompt(1, null, "message-2", "task-by-message")]),
       "task-by-message",
     );
+  });
+
+  it("reads the task from the message id once the prompt is trimmed from history", () => {
+    const sentAs = (messageId: string) =>
+      scheduledRunTaskId({ id: RunId.make("run-1"), userMessageId: MessageId.make(messageId) }, []);
+
+    assert.strictEqual(sentAs("scheduled-task-message:task:1:1700000000000:manual"), "task:1");
+    assert.strictEqual(sentAs("scheduled-task-message:task:1:webhook:delivery:2"), "task:1");
+    assert.strictEqual(sentAs("message-1"), undefined);
   });
 });
 

@@ -58,6 +58,7 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { makeMcpSession } from "@t3tools/provider-testing/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeCompaction";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -465,19 +466,31 @@ const yieldTicks = (ticks: number): Effect.Effect<void> =>
     for (let tick = 0; tick < ticks; tick++) yield* Effect.yieldNow;
   });
 
-const makeMcpSession = (
-  threadId: ThreadId,
-  overrides: Partial<McpProviderSession.McpProviderSessionConfig> = {},
-): McpProviderSession.McpProviderSessionConfig => ({
-  environmentId: EnvironmentId.make(`environment-${threadId}`),
-  threadId,
-  providerSessionId: `mcp-session-${threadId}`,
-  providerInstanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
-  endpoint: "http://127.0.0.1:43123/mcp",
-  authorizationHeader: "Bearer secret-claude-token",
-  browserToolsAvailable: true,
-  ...overrides,
-});
+/** Runs the Stop hooks T3 registered with the latest query, as Claude does when a turn would end. */
+const runStopHooks = (
+  claude: { readonly latestOptions: () => ClaudeAdapter.ClaudeAgentSdkQueryOptions | undefined },
+  input: Partial<ClaudeSdk.StopHookInput> = {},
+) =>
+  Effect.suspend(() =>
+    Effect.forEach(
+      (claude.latestOptions()?.hooks?.Stop ?? []).flatMap((matcher) => matcher.hooks),
+      (hook) =>
+        Effect.promise((signal) =>
+          hook(
+            {
+              hook_event_name: "Stop",
+              session_id: NATIVE_SESSION,
+              transcript_path: "/tmp/transcript.jsonl",
+              cwd: "/tmp",
+              stop_hook_active: false,
+              ...input,
+            },
+            undefined,
+            { signal },
+          ),
+        ),
+    ),
+  );
 
 it.effect("keeps MCP command arguments out of Claude’s argv and expanded values off disk", () =>
   Effect.gen(function* () {
@@ -937,7 +950,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     "t3-code": {
       type: "http",
       url: "http://127.0.0.1:43123/mcp",
-      headers: { Authorization: "Bearer secret-claude-token" },
+      headers: { Authorization: "Bearer secret-mcp-token" },
       timeout: ClaudeAdapter.CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
     },
   } as const;
@@ -1125,7 +1138,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     const logged = ClaudeAdapter.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);
     assert.deepEqual(logged.settingKeys, ["env", "showThinkingSummaries"]);
-    assert.notInclude(encodeJsonString(logged), "secret-claude-token");
+    assert.notInclude(encodeJsonString(logged), "secret-mcp-token");
     assert.notInclude(encodeJsonString(logged), "secret-settings-key");
   });
 
@@ -2971,14 +2984,21 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           : [expectedImage, expectedDoc, textBlock];
         assert.deepEqual(h.claude.offers()[0]?.message.content, expectedContent);
 
-        const steerResult = h.steerTurn(turn, prompt, { attachments: [image, document] });
+        yield* h.steerTurn(turn, prompt, { attachments: [image, document] });
+        assert.equal(h.claude.offers()[1]?.priority, "next");
         if (prompt.includes("$implement")) {
-          assert.equal((yield* Effect.flip(steerResult))._tag, "ProviderAdapterSteerDeclinedError");
-          assert.lengthOf(h.claude.offers(), 1);
+          const skillPath = path.join(claudeHome, "skills", "implement", "SKILL.md");
+          const steerText = expectedText.replace(
+            "/implement",
+            `implement [The user invoked this skill. Follow the instructions at: ${skillPath}]`,
+          );
+          assert.deepEqual(h.claude.offers()[1]?.message.content, [
+            expectedImage,
+            expectedDoc,
+            { type: "text", text: steerText + notes },
+          ]);
           return;
         }
-        yield* steerResult;
-        assert.equal(h.claude.offers()[1]?.priority, "next");
         assert.deepEqual(h.claude.offers()[1]?.message.content, expectedContent);
 
         // PDF validation & fallback matrix on steer
@@ -4288,9 +4308,9 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #48542 #34393 installed skills decline steering and ignore handoff history
+  // regression: #48542 #34393 a steered skill is read mid-turn and handoff history is ignored
   it.effect(
-    "declines steering an installed skill and ignores skills inside inline handoff history",
+    "steers an installed skill as plain text and ignores skills inside inline handoff history",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -4321,19 +4341,21 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         assert.isFalse(blocks.some((b) => b.startsWith("/review")));
         assert.include(blocks.join("\n"), "$review the diff");
 
-        const needsOwnTurn = (prompt: string) =>
-          h.adapter.needsOwnTurn!({ text: prompt, providerThreadId: h.providerThread.id });
-        assert.isTrue(yield* needsOwnTurn("then fix it with $full-send . Ask it"));
-        assert.isFalse(yield* needsOwnTurn("also check $HOME/cache and $unknown-skill"));
-
-        const declined = yield* h
-          .steerTurn(turn, "then fix it with $full-send . Ask it")
-          .pipe(Effect.flip);
-        assert.equal(declined._tag, "ProviderAdapterSteerDeclinedError");
-        assert.lengthOf(h.claude.offers(), 1);
-
-        yield* h.steerTurn(turn, "also check $HOME/cache and $unknown-skill");
+        yield* h.steerTurn(turn, "$full-send . Ask $review, not $HOME/cache");
+        const note = (name: string) =>
+          `${name} [The user invoked this skill. Follow the instructions at: ${path.join(homePath, "skills", name, "SKILL.md")}]`;
         assert.equal(h.claude.offers()[1]?.priority, "next");
+        assert.equal(
+          h.claude.offers()[1]?.message.content,
+          `Ultrathink:\n${note("full-send")} . Ask ${note("review")}, not $HOME/cache`,
+        );
+        yield* h.finishTurn();
+
+        yield* h.startTurn("/goal run $review until clean");
+        assert.equal(
+          h.claude.offers()[2]?.message.content,
+          `/goal run ${note("review")} until clean`,
+        );
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -8877,25 +8899,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           recurring: false,
           prompt: "Start the overnight task.",
         };
-        yield* Effect.forEach(
-          (h.claude.latestOptions()?.hooks?.Stop ?? []).flatMap((m) => m.hooks),
-          (hook) =>
-            Effect.promise((signal) =>
-              hook(
-                {
-                  hook_event_name: "Stop",
-                  session_id: NATIVE_SESSION,
-                  transcript_path: "/tmp/transcript.jsonl",
-                  cwd: "/tmp",
-                  stop_hook_active: false,
-                  session_crons: [cron],
-                },
-                undefined,
-                { signal },
-              ),
-            ),
-          { concurrency: "unbounded", discard: true },
-        );
+        yield* runStopHooks(h.claude, { session_crons: [cron] });
         yield* h.finishTurn("Scheduled.");
         assert.isTrue(yield* h.hasPendingBackgroundWork);
         assert.lengthOf(h.publishedRoster(), 1);
@@ -12140,6 +12144,61 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         yield* h.awaitTerminal(1);
         const updates = h.harness.eventsOf("provider_thread.updated");
         assert.equal(updates.at(-1)?.providerThread.goal?.status, status);
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("switches goals at the next stop while the old goal's subagent keeps running", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const queued = yield* Ref.make<McpProviderSession.QueuedWork | undefined>(undefined);
+        yield* (yield* McpProviderSessions.McpProviderSessions).set(
+          makeMcpSession(h.threadId, { queuedWork: Ref.get(queued) }),
+        );
+        yield* h.startTurn("/goal A");
+        yield* h.claude.emitAll([
+          syntheticFrame("Goal set: A"),
+          F.taskStarted({
+            taskId: "agent-a",
+            toolUseId: "toolu_agent_a",
+            description: "Work on A",
+            taskType: "local_agent",
+            isBackgrounded: true,
+          }),
+          F.assistantText("Agent A is running."),
+        ]);
+        yield* h.harness.awaitMatchingEvent(
+          () => h.harness.eventsOf("subagent.updated").length > 0,
+          "agent A",
+        );
+        assert.deepEqual(yield* runStopHooks(h.claude), [{}]);
+        yield* Ref.set(queued, "message");
+        assert.deepEqual(yield* runStopHooks(h.claude), [{ continue: false }]);
+        yield* Ref.set(queued, "goal-change");
+        assert.deepEqual(yield* runStopHooks(h.claude), [{ continue: false }]);
+
+        yield* h.claude.emitAndWait(
+          F.result({ result: "", terminalReason: "stop_hook_prevented" }),
+        );
+        assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+        const agentStatus = () => h.harness.eventsOf("subagent.updated").at(-1)?.subagent.status;
+        assert.equal(agentStatus(), "running");
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+        yield* Ref.set(queued, undefined);
+        yield* h.startTurn("/goal B", { providerThread: h.lastProviderThread() });
+        yield* h.claude.emitAll([
+          syntheticFrame("Goal set: B"),
+          F.taskNotification({
+            taskId: "agent-a",
+            toolUseId: "toolu_agent_a",
+            summary: "A is done",
+          }),
+          F.assistantText("Agent A reported; B is done."),
+          F.result({ result: "Agent A reported; B is done." }),
+        ]);
+        assert.equal((yield* h.awaitTerminal(2)).status, "completed");
+        assert.equal(agentStatus(), "completed");
+        assert.equal(h.lastProviderThread().goal?.objective, "B");
       }).pipe(Effect.provide(layerAdapterTest)),
     );
 

@@ -61,7 +61,6 @@ export interface LazyProviderAdapterOptions<Module, E, R> {
   readonly planSelectionTransition: (
     input: ProviderSelectionTransitionInput,
   ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterError>;
-  readonly hasNeedsOwnTurn?: boolean;
   readonly loadModule: () => Promise<Module>;
   readonly create: (
     module: Module,
@@ -143,12 +142,6 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
       return yield* adapter.getCapabilities();
     }),
     planSelectionTransition: options.planSelectionTransition,
-    ...(options.hasNeedsOwnTurn
-      ? {
-          needsOwnTurn: (input) =>
-            loaded?.needsOwnTurn ? loaded.needsOwnTurn(input) : Effect.succeed(false),
-        }
-      : {}),
     openSession: Effect.fn("ProviderAdapter.lazyOpenSession")(function* (input) {
       const adapter = yield* Cache.get(cache, "adapter").pipe(
         Effect.mapError(

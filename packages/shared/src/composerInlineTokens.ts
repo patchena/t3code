@@ -63,6 +63,27 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
+const SKILL_SIGIL =
+  /(?<=\[)(?:\p{Sc}(?=[\w:-]+\]\s*\()|@(?=[\w:-]+\]\s*\(\s*plugin:))|\p{Sc}(?=([a-zA-Z0-9_:-]*[a-zA-Z][a-zA-Z0-9_:-]*))/gu;
+
+export const withoutSkillMentions = (text: string, names?: ReadonlySet<string>): string =>
+  text.replace(SKILL_SIGIL, (sigil, run: string | undefined) =>
+    names === undefined || run === undefined || names.has(run) || names.has(run.replace(/:+$/u, ""))
+      ? `${sigil}\u2060`
+      : sigil,
+  );
+
+const SKILL_INSTRUCTIONS_PREFIX = "[The user invoked this skill. Follow the instructions at: ";
+const SKILL_INSTRUCTIONS_PATTERN = new RegExp(
+  String.raw` ${SKILL_INSTRUCTIONS_PREFIX.replace(/[[.]/gu, String.raw`\$&`)}[^\n]*?\.md\]`,
+  "gu",
+);
+
+export const skillInstructionsNote = (path: string) => `${SKILL_INSTRUCTIONS_PREFIX}${path}]`;
+
+export const withoutSkillInstructions = (text: string) =>
+  text.replace(SKILL_INSTRUCTIONS_PATTERN, "");
+
 // Markers that wrap a formula from the left: `($x$)`, `（$x$）`, `**$a + b$**`.
 const FORMULA_OPEN_MARKERS = "(（*~";
 const WRAPPED_FORMULA_REGEX = /\$\$[^$]+\$\$|\$(?!\s)[^$\r\n]*[^$\s]\$/y;

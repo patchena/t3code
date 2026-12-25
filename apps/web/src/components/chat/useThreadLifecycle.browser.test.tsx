@@ -51,7 +51,13 @@ function setup() {
 
 function threadInput(threadId: string, branch: string) {
   const ref = scopeThreadRef(environmentId, ThreadId.make(threadId));
-  const thread = { id: ref.threadId, environmentId, branch, worktreePath: null };
+  const thread = {
+    id: ref.threadId,
+    environmentId,
+    branch,
+    worktreePath: null,
+    runtimeMode: "approval-required",
+  };
   return {
     routeThreadKey: scopedThreadKey(ref),
     activeThread: thread as never,
@@ -117,6 +123,7 @@ function RestoreBranchHarness(props: {
     clientSettingsHydrated: true,
     activeThreadShell: props.shell ?? null,
     threadDriver: null,
+    threadProviderEntry: undefined,
     limitRecoveryHoldsSnooze: false,
     activeLatestRun: null as never,
     activeProjectCwd: "/repo",
@@ -310,6 +317,11 @@ it.each([{ switchThread: false, resets: 1 }])(
     await using screen = await render(harness(threadA));
     await page.getByRole("button", { name: "Clear goal" }).click();
     await vi.waitFor(() => expect(completions).toHaveLength(1));
+    expect(state.switchRef).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ runtimeMode: "approval-required" }),
+      }),
+    );
     if (switchThread) {
       // ChatView stays mounted, so thread B's own send shares this local dispatch state.
       currentRouteThreadKeyRef.current = threadB.routeThreadKey;

@@ -447,6 +447,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           case "edit": {
             const text = yield* required(input.text, "text");
             const { threads, projection } = yield* readThread(input.threadId);
+            const scope = yield* McpInvocationContext.McpInvocationContext;
             // An agent must not turn a person's queued message into a provider sign-out.
             const command = yield* ThreadMessageIntake.withQueuedAttachmentsOnSignOutText({
               type: "queued-run.edit",
@@ -454,6 +455,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               threadId: projection.thread.id,
               runId,
               text,
+              agentEditor: {
+                senderThreadId: scope.thread?.threadId,
+                linkedSender: scope.thread === undefined ? scope.client?.senderThread : undefined,
+              },
             }).pipe(
               Effect.mapError((error) =>
                 error._tag === "EnvironmentAuthorizationError"

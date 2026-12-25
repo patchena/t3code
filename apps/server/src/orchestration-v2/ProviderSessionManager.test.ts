@@ -2390,6 +2390,44 @@ it.effect(
         });
         assert.isTrue(yield* captured!.hasPendingWake!);
 
+        assert.isUndefined(yield* captured!.queuedWork!);
+        const queuedRunId = idAllocator.derive.run({ threadId, ordinal: 2 });
+        const queued = makeRun(threadId, queuedRunId, now, { status: "queued", ordinal: 2 });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: queuedRunId,
+              occurredAt: now,
+              payload: {
+                createdBy: "user",
+                creationSource: "web",
+                id: queued.userMessageId,
+                threadId,
+                runId: queuedRunId,
+                nodeId: null,
+                role: "user",
+                text: "/goal B",
+                attachments: [],
+                streaming: false,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId: queuedRunId,
+              occurredAt: now,
+              payload: queued,
+            },
+          ],
+        });
+        assert.equal(yield* captured!.queuedWork!, "goal-change");
+
         yield* manager.close(providerSessionId);
         assert.isUndefined(yield* mcpSessions.read(threadId));
         assert.isUndefined(yield* registry.resolve(token!));

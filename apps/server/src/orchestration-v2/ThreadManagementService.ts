@@ -13,6 +13,7 @@ import {
   canonicalJsonDigest,
   type ChatAttachment,
   CommandId,
+  exceededDispatchModeLimit,
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isListedThreadLineage,
@@ -82,15 +83,14 @@ import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.ts";
+import { carriesAwaitedWorkOf, latestRestartContinuation } from "./RestartBackgroundNote.ts";
 import {
   cancelledBeforeStart,
-  carriesAwaitedWorkOf,
-  latestRestartContinuation,
+  contextBoundaryOrdinal,
   neverStarted,
-} from "./RestartBackgroundNote.ts";
-import { contextBoundaryOrdinal } from "./contextBoundary.ts";
+} from "@t3tools/shared/conversationProviderThread";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";

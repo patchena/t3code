@@ -15,6 +15,7 @@ const capabilities = (input?: {
   readonly steer?: boolean;
   readonly restartSteer?: boolean;
   readonly interrupt?: boolean;
+  readonly goals?: boolean;
   readonly nativeFork?: boolean;
   readonly portableFork?: boolean;
 }) =>
@@ -24,6 +25,7 @@ const capabilities = (input?: {
       supportsActiveSteering: input?.steer ?? false,
       supportsSteeringByInterruptRestart: input?.restartSteer ?? false,
       supportsInterrupt: input?.interrupt ?? false,
+      appliesGoalsDuringTurn: input?.goals ?? false,
     },
     threads: {
       canForkThread: input?.nativeFork ?? false,
@@ -55,6 +57,8 @@ describe("thread workflows", () => {
           { id: "other", status: "ready", capabilities: capabilities({ steer: true }) },
         ],
         messages: [],
+        attempts: [],
+        providerTurns: [],
         turnItems: stopRequested ? [{ runId: "active", type: "run_interrupt_request" }] : [],
       } as unknown as OrchestrationV2ThreadProjection;
       expect(
@@ -161,7 +165,7 @@ describe("thread workflows", () => {
             },
           ],
         },
-        { id: "message-later", text: "Later" },
+        { id: "message-later", text: "Later", attachments: [] },
       ],
       providerTurns: [
         {
@@ -200,39 +204,139 @@ describe("thread workflows", () => {
   });
 
   it.each([
-    ["a message before Stop", "Follow up", false, false],
-    ["a message once Stop reaches the run", "Follow up", true, true],
-  ] as const)("gates promoting %s", (_, text, stopped, blocked) => {
+    ["a message before Stop", "Follow up", {}, false, false],
+    ["a message once Stop reaches the run", "Follow up", { stopped: true }, true, false],
+    ["a goal the running turn takes", "/goal B", {}, false, false],
+    ["a goal once Stop reaches the run", "/goal B", { stopped: true }, true, true],
+    ["a new goal on a lowered thread", "/goal B", { lowered: true }, true, true],
+    ["a goal clear on a lowered thread", "/goal clear", { lowered: true }, false, false],
+    ["a goal behind a waiting goal", "/goal clear", { ahead: "/goal B" }, false, true],
+    ["a goal after a provider switch", "/goal B", { instanceId: "claude" }, true, true],
+    ["a Codex goal before the session attaches", "/goal B", { attached: false }, false, false],
+    [
+      "a Claude goal before the session attaches",
+      "/goal B",
+      { attached: false, driver: "claudeAgent" },
+      true,
+      true,
+    ],
+    ["a goal while signing out", "/goal B", { active: "/logout" }, true, true],
+    ["a goal during a scheduled side session", "/goal B", { sideSession: true }, true, true],
+  ] as const)("gates promoting %s", (_, text, setup, blocked, movesFirst) => {
+    const { stopped, lowered, ahead, instanceId, driver, attached, active, sideSession } = {
+      instanceId: "codex",
+      driver: "codex",
+      stopped: false,
+      lowered: false,
+      ahead: undefined,
+      attached: true,
+      active: "First",
+      sideSession: false,
+      ...setup,
+    };
     const state = deriveThreadQueueWorkflowState({
-      thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+      thread: {
+        id: "thread",
+        activeProviderThreadId: "provider-thread",
+        runtimeMode: lowered ? "approval-required" : "full-access",
+        interactionMode: "default",
+      },
       runs: [
         {
           id: "active",
-          ordinal: 1,
-          status: "running",
+          ordinal: 2,
+          status: attached ? "running" : "preparing",
           userMessageId: "first",
           activeAttemptId: "attempt",
+          providerInstanceId: "codex",
+          providerThreadId: "provider-thread",
+          freshContext: sideSession,
         },
-        { id: "queued", ordinal: 2, status: "queued", userMessageId: "second" },
+        ...(ahead === undefined
+          ? []
+          : [
+              {
+                id: "ahead",
+                ordinal: 3,
+                status: "queued",
+                userMessageId: "ahead",
+                modelSelection: { instanceId: "codex" },
+              },
+            ]),
+        {
+          id: "queued",
+          ordinal: 4,
+          status: "queued",
+          userMessageId: "second",
+          modelSelection: { instanceId },
+        },
+      ],
+      attempts: [
+        {
+          id: "attempt",
+          startedModes: { runtimeMode: "full-access", interactionMode: "default" },
+        },
       ],
       messages: [
-        { id: "first", text: "First" },
+        { id: "first", text: active, attachments: [] },
+        { id: "ahead", text: ahead ?? "", attachments: [] },
         { id: "second", text, attachments: [] },
       ],
       providerThreads: [
-        { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+        {
+          id: "conversation",
+          appThreadId: "thread",
+          ownerNodeId: null,
+          providerSessionId: null,
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+        },
+        {
+          id: "provider-thread",
+          driver,
+          appThreadId: "thread",
+          ownerNodeId: null,
+          providerSessionId: attached ? "session" : null,
+          firstRunOrdinal: 2,
+          lastRunOrdinal: 2,
+        },
       ],
-      providerSessions: [
-        { id: "session", status: "running", capabilities: capabilities({ steer: true }) },
+      providerSessions: attached
+        ? [
+            {
+              id: "session",
+              status: "running",
+              capabilities: capabilities({ steer: true, goals: true }),
+            },
+          ]
+        : [],
+      providerTurns: attached ? [{ runAttemptId: "attempt", status: "running" }] : [],
+      turnItems: [
+        ...(stopped ? [{ runId: "active", type: "run_interrupt_request" }] : []),
+        ...(sideSession
+          ? [
+              {
+                runId: "active",
+                type: "user_message",
+                inputIntent: "turn_start",
+                messageId: "scheduled-prompt",
+                ordinal: 1,
+                scheduledTaskId: "task",
+              },
+            ]
+          : []),
       ],
-      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
-      turnItems: stopped ? [{ runId: "active", type: "run_interrupt_request" }] : [],
     } as never);
 
     expect(state.canPromoteToSteer).toBe(true);
     expect(
-      state.queuedRuns.map(({ run, stopBlocksPromotion }) => [run.id, stopBlocksPromotion]),
-    ).toEqual([["queued", blocked]]);
+      state.queuedRuns
+        .slice(-1)
+        .map(({ promotionBlocked, promotionMovesFirst }) => [
+          promotionBlocked,
+          promotionMovesFirst,
+        ]),
+    ).toEqual([[blocked, movesFirst]]);
   });
 
   it("marks queued runs that must start their own turn", () => {
@@ -245,20 +349,22 @@ describe("thread workflows", () => {
         { id: "result", status: "queued", userMessageId: "c", ordinal: 3, outputSchema: {} },
       ],
       messages: [
-        { id: "a", text: "A" },
-        { id: "b", text: "B" },
-        { id: "c", text: "C" },
+        { id: "a", text: "A", attachments: [] },
+        { id: "b", text: "B", attachments: [] },
+        { id: "c", text: "C", attachments: [] },
       ],
       providerThreads: [],
       providerTurns: [],
       providerSessions: [],
     } as never);
 
-    expect(state.queuedRuns.map(({ run, startsOwnTurn }) => [run.id, startsOwnTurn])).toEqual([
-      ["plain", false],
-      ["fresh", true],
-      ["result", true],
-    ]);
+    expect(state.queuedRuns.map(({ run, promotionBlocked }) => [run.id, promotionBlocked])).toEqual(
+      [
+        ["plain", false],
+        ["fresh", true],
+        ["result", true],
+      ],
+    );
   });
 
   it.each(["completed"])(
@@ -271,7 +377,7 @@ describe("thread workflows", () => {
           { id: "previous", status, ordinal: 1 },
           { id: "queued", status: "queued", userMessageId: "message", ordinal: 2, queueHeld: true },
         ],
-        messages: [{ id: "message", text: "Send this" }],
+        messages: [{ id: "message", text: "Send this", attachments: [] }],
         providerThreads: [],
         providerTurns: [],
         providerSessions: [],
@@ -303,7 +409,7 @@ describe("thread workflows", () => {
         thread: { id: "thread", activeProviderThreadId: null },
         turnItems: [],
         runs: [{ id: "held", status, userMessageId: "message", ordinal: 1, queueHeld: true }],
-        messages: [{ id: "message", text: "Saved message" }],
+        messages: [{ id: "message", text: "Saved message", attachments: [] }],
         providerThreads: [],
         providerTurns: [],
         providerSessions: [],
@@ -361,7 +467,7 @@ describe("thread workflows", () => {
             taskIds: ["task:child"],
           },
         },
-        { id: "message-visible", text: "Visible queued message" },
+        { id: "message-visible", text: "Visible queued message", attachments: [] },
       ],
       providerTurns: [],
       providerThreads: [],
@@ -396,8 +502,8 @@ describe("thread workflows", () => {
         },
       ],
       messages: [
-        { id: "message-promoted", text: "Run now" },
-        { id: "message-still-queued", text: "Wait longer" },
+        { id: "message-promoted", text: "Run now", attachments: [] },
+        { id: "message-still-queued", text: "Wait longer", attachments: [] },
       ],
       providerTurns: [],
       providerThreads: [],
@@ -426,7 +532,7 @@ describe("thread workflows", () => {
           },
           { id: "queued", status: "queued", userMessageId: "message", ordinal: 2 },
         ],
-        messages: [{ id: "message", text: "Queued" }],
+        messages: [{ id: "message", text: "Queued", attachments: [] }],
         providerTurns: [
           {
             id: "provider-turn-active",

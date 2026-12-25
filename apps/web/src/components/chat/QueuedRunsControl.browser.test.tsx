@@ -202,13 +202,15 @@ it("keeps the send shortcut without sending while editing the first queued messa
         run: { id: firstRunId, userMessageId: "message:first" },
         text: "First follow up",
         attachments: [],
-        stopBlocksPromotion: false,
+        promotionBlocked: false,
+        promotionMovesFirst: false,
       },
       {
         run: { id: secondRunId, userMessageId: "message:second" },
         text: "Second follow up",
         attachments: [],
-        stopBlocksPromotion: false,
+        promotionBlocked: false,
+        promotionMovesFirst: false,
       },
     ],
   };
@@ -241,7 +243,8 @@ it("shows a queued code fragment with its first line's indentation", async () =>
         run: { id: RunId.make("run:indented"), userMessageId: "message:indented" },
         text: fragment,
         attachments: [],
-        stopBlocksPromotion: false,
+        promotionBlocked: false,
+        promotionMovesFirst: false,
       },
     ],
   };
@@ -262,7 +265,8 @@ it("shows model mentions in a queued message as chips", async () => {
         run: { id: RunId.make("run:mention"), userMessageId: "message:mention" },
         text: "Compare with model:codex/gpt-6.1 next",
         attachments: [],
-        stopBlocksPromotion: false,
+        promotionBlocked: false,
+        promotionMovesFirst: false,
       },
     ],
   };

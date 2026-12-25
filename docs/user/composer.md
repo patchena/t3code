@@ -49,7 +49,7 @@ Shortcuts while a turn is running:
 
 - **Edit most recently queued message**: `Option+Up` (macOS) or `Alt+Up` (Windows/Linux) at the start of the composer (`thread.editQueuedMessage`).
 
-Slash commands (such as `/compact` or `/context`) wait for the current turn to finish rather than steering into it. [Goal](#goals) commands are the exception.
+Slash commands (such as `/compact` or `/context`) wait for the current turn to finish rather than steering into it. On Codex, [goal](#goals) commands usually apply right away. Messages with a `$skill` can steer the running turn.
 
 ## Queue messages offline on mobile
 
@@ -157,7 +157,7 @@ Dictate into the composer with the microphone button or `mod+shift+d` (web and d
 
 Queued messages appear at the end of the thread (web/desktop) or above the composer (mobile). From a queued message you can:
 
-- **Send now**: Injects it immediately into a running turn (or moves a slash command to the front of the queue).
+- **Send now**: Injects it immediately into a running turn. On Codex, a `/goal` command applies right away when possible. Other slash commands show **Move to front** and run next.
 - **Edit**: Opens the message and its attachments in the composer without losing your existing draft.
 - **Remove**: Cancels the queued message.
 
@@ -184,7 +184,11 @@ With Codex, Claude, and OpenCode 2.2.5+, send `/goal <criteria>` (for example, `
 - `/goal` shows the current goal; `/goal clear` removes it.
 - Codex and OpenCode support `/goal pause` and `/goal resume` (stopping pauses the goal).
 - On Claude, stopping ends the current turn but keeps the goal active for your next message.
-- Sending a new goal or `/goal resume` while working interrupts the current turn unless queued; `/goal clear` and `/goal pause` interrupt only when the agent is actively working on the goal.
+- Goal commands never interrupt the running turn, subagents, or background tasks. Codex changes the goal right away. Other agents first reach a natural stopping point, then the command runs next instead of another round of the old goal. On Codex, a new goal or `/goal resume` also waits like this if you gave the thread narrower permissions since the turn started; `/goal clear` and `/goal pause` still apply right away.
+- A goal command applied to a running turn changes only the goal, not that turn's model.
+- On Codex, replacing an active goal while the agent works keeps its usage and budget. Replacing a paused or finished goal starts fresh.
+- A message you queue runs at the next natural stopping point of a goal, and the goal continues afterwards. A queued `/compact` or `/goal` without text waits until the goal ends or pauses.
+- A goal change you queue (a new goal, `clear`, `pause`, or `resume`) waits for the messages ahead of it. Once first in the queue, it runs as its own turn at the next natural stopping point.
 
 ## Context in your message
 

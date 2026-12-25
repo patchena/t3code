@@ -2,10 +2,17 @@ import {
   type ChatAttachment,
   isCompactionCommandMessage,
   type OrchestrationV2ProviderCapabilities,
+  parseGoalCommand,
+  runHasCompletedTurn,
+  runIsMaintenance,
   type ThreadId,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import {
+  conversationProviderThread,
+  goalCommandFitsRun,
+} from "@t3tools/shared/conversationProviderThread";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -43,10 +50,8 @@ export interface QueuedThreadRun {
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly messageId: Message["id"];
   readonly context?: Message["context"];
-  /** After Stop the server still moves a queued command first, but rejects a steer. */
-  readonly stopBlocksPromotion: boolean;
-  /** A fresh session or a requested result needs its own turn: it may skip compaction, not steer. */
-  readonly startsOwnTurn: boolean;
+  readonly promotionBlocked: boolean;
+  readonly promotionMovesFirst: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -201,6 +206,10 @@ export function threadCanSteer(
     compactCommandIsActive: input.compactCommandIsActive,
     compactionRunning: input.compactionRunning,
     steersDuringCompaction: turns?.activeSteeringDuringCompaction === true,
+    runHasCompletedTurn:
+      projection !== null &&
+      input.activeRunId != null &&
+      runHasCompletedTurn(input.activeRunId, projection),
     run: projection?.runs.find((run) => run.id === input.activeRunId),
     messages: projection?.messages,
   });
@@ -259,7 +268,10 @@ export function deriveThreadQueueWorkflowState(
       ? undefined
       : projection.messages.find((message) => message.id === activeRun.userMessageId);
   const promoteSkipsCompaction =
-    activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
+    activeRun !== null &&
+    activeMessage !== undefined &&
+    isCompactionCommandMessage(activeMessage) &&
+    runIsMaintenance(activeRun, projection);
   const hasSteerableProviderTurn =
     activeRun?.status === "running" &&
     activeRun.activeAttemptId !== null &&
@@ -267,21 +279,46 @@ export function deriveThreadQueueWorkflowState(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
-  const queuedRuns = copySorted(
+  const sortedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
-  ).map((run) => {
+  );
+  const queuedRuns = sortedRuns.map((run, index) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const isCommand = message !== undefined && isSlashCommand(message);
+    const goalCommand = message === undefined ? null : parseGoalCommand(message);
+    const appliesGoal =
+      goalCommand !== null &&
+      activeRun !== null &&
+      !stopRequested &&
+      (capabilities === undefined
+        ? conversationProviderThread(projection)?.driver === "codex"
+        : capabilities.appliesGoalsDuringTurn === true) &&
+      goalCommandFitsRun(projection, {
+        command: goalCommand,
+        commandRunId: run.id,
+        providerInstanceId:
+          message?.followsThreadSelection === true
+            ? projection.thread.modelSelection.instanceId
+            : run.modelSelection.instanceId,
+        run: activeRun,
+      });
+    const startsOwnTurn = run.freshContext === true || run.outputSchema !== undefined;
+    const promotionMovesFirst =
+      activeRun !== null && !promoteSkipsCompaction && isCommand && !appliesGoal;
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
-      stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
-      startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
+      promotionBlocked:
+        (stopRequested && !isCommand) ||
+        (startsOwnTurn && !promoteSkipsCompaction) ||
+        (promotionMovesFirst && index === 0),
+      promotionMovesFirst,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };

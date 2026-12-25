@@ -96,6 +96,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { queuedWork } from "./QueuedRunOrder.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 
@@ -877,6 +878,27 @@ export const layerWithOptions = (
           refreshGatewayTools,
         };
       };
+      const readQueuedWork = Effect.fn("ProviderSessionManager.readQueuedWork")(
+        function* (threadId: ThreadId) {
+          const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+            runStatuses: ["queued"],
+          });
+          if (runs.length === 0) return undefined;
+          const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+            messageIds: runs.map((run) => run.userMessageId),
+            messageRoles: ["user"],
+          });
+          return queuedWork({ runs, messages });
+        },
+        (effect, threadId) =>
+          effect.pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to read queued messages", { threadId, cause }).pipe(
+                Effect.as("other" as const),
+              ),
+            ),
+          ),
+      );
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
         threadId: ThreadId,
@@ -1004,7 +1026,14 @@ export const layerWithOptions = (
                   { runIds },
                 );
                 return delegatedTaskWillWake({ thread, runs, subagents });
-              }).pipe(Effect.orElseSucceed(() => false)),
+              }).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Failed to read delegated tasks", { threadId, cause }).pipe(
+                    Effect.as(undefined),
+                  ),
+                ),
+              ),
+              queuedWork: readQueuedWork(threadId),
             });
             reserveMcpCredential(threadId, credential.config.providerSessionId);
             return { mcpCredentialId: credential.config.providerSessionId, issued: true };

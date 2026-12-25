@@ -3,7 +3,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
-  ProviderThreadId,
   TextGenerationError,
   ThreadId,
   type OrchestrationV2ProviderCapabilities,
@@ -155,7 +154,6 @@ it.effect("shares a pending preload with a send, retries failed loads, and clean
     const adapter = yield* makeLazyProviderAdapter({
       instanceId: INSTANCE_ID,
       driver: DRIVER,
-      hasNeedsOwnTurn: true,
       getCapabilities: () => Effect.succeed(CAPABILITIES),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => (++imports === 1 ? coldImport.promise : Promise.resolve()),
@@ -178,7 +176,6 @@ it.effect("shares a pending preload with a send, retries failed loads, and clean
             driver: DRIVER,
             getCapabilities: () => Effect.succeed(CAPABILITIES),
             planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
-            needsOwnTurn: ({ text }) => Effect.succeed(text.startsWith("/skill")),
             openSession: () =>
               Effect.sync(() => {
                 openedLabels.push(dep.label);
@@ -199,12 +196,6 @@ it.effect("shares a pending preload with a send, retries failed loads, and clean
         sessionCapabilities: CAPABILITIES,
       }),
       turnScopedSelectionTransition(),
-    );
-    assert.isFalse(
-      yield* adapter.needsOwnTurn!({
-        text: "/skill run",
-        providerThreadId: ProviderThreadId.make("pt-1"),
-      }),
     );
     assert.strictEqual(loadAttempts, 0);
 
@@ -253,13 +244,6 @@ it.effect("shares a pending preload with a send, retries failed loads, and clean
     assert.strictEqual(loadAttempts, 2);
     assert.deepStrictEqual(openedLabels, ["captured-service", "captured-service"]);
     assert.deepStrictEqual(finalized, ["attempt-1"]);
-
-    assert.isTrue(
-      yield* adapter.needsOwnTurn!({
-        text: "/skill run",
-        providerThreadId: ProviderThreadId.make("pt-1"),
-      }),
-    );
 
     yield* Scope.close(ownerScope, Exit.void);
     assert.deepStrictEqual(finalized, ["attempt-1", "attempt-2"]);

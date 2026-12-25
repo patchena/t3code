@@ -46,6 +46,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -747,6 +748,7 @@ const imgAttach = (hex: string, name: string, mimeType = "image/png") =>
 const setMcpSession = (
   mcp: McpProviderSessions.McpProviderSessions["Service"],
   tools?: Parameters<typeof mcp.set>[0]["tools"],
+  hooks: Pick<Parameters<typeof mcp.set>[0], "queuedWork"> = {},
 ) =>
   mcp.set({
     environmentId: EnvironmentId.make("environment:opencode2-adapter"),
@@ -757,6 +759,7 @@ const setMcpSession = (
     authorizationHeader: "Bearer thread-credential",
     browserToolsAvailable: false,
     ...(tools ? { tools } : {}),
+    ...hooks,
   });
 
 it.layer(testLayer)("OpenCode2 adapter", (it) => {
@@ -4222,6 +4225,270 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.equal((yield* thread.turn("/goal clear")).terminal.status, "completed");
       assert.isNull(
         harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal ?? null,
+      );
+    }),
+  );
+
+  it.effect("pauses an OpenCode goal between rounds while a goal change is queued", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      const { harness, thread } = yield* openResumed(
+        [
+          ...req("mcp.add", "<any>", null),
+          ...commandSeq("goal", "Write proof.txt"),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          goalEv(nativeGoal("active")),
+          execOk(),
+          ...req("session.command", { sessionID: SESSION, name: "goal", text: "pause" }),
+          ...req("rpc.call", "<any>", { output: nativeGoal("paused") }),
+          ...req("mcp.remove", "<any>"),
+        ],
+        { version: "2.2.5" },
+      );
+      yield* setMcpSession(mcp, undefined, { queuedWork: Effect.succeed("goal-change") });
+      const started = yield* thread.startTurn("/goal Write proof.txt").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("250 millis");
+      const terminal = yield* (yield* Fiber.join(started)).awaitTerminal();
+      assert.equal(terminal.status, "completed");
+      assert.equal(
+        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.status,
+        "paused",
+      );
+    }),
+  );
+
+  it.effect.each(["goal-change", "message"] as const)(
+    "resumes the OpenCode goal paused for a queued %s when OpenCode rejects the next goal",
+    (queuedWork) =>
+      Effect.gen(function* () {
+        const mcp = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcp.clear(threadId));
+        const { harness, thread } = yield* openResumed(
+          [
+            ...req("mcp.add", "<any>", null),
+            ...commandSeq("goal", "Write proof.txt"),
+            ...activeSeq({ [SESSION]: { type: "running" } }),
+            goalEv(nativeGoal("active")),
+            execOk(),
+            ...req("session.command", { sessionID: SESSION, name: "goal", text: "pause" }),
+            ...req("rpc.call", "<any>", { output: nativeGoal("paused") }),
+            ...req("mcp.add", "<any>", null),
+            ...req("command.list", "<any>", dirResp([{ name: "goal" }])),
+            ...msgList([]),
+            ...req(
+              "session.command",
+              { sessionID: SESSION, name: "goal", text: "B" },
+              {
+                status: 500,
+                body: {
+                  _tag: "CommandExecutionError",
+                  command: "goal",
+                  message: "Objective is too long.",
+                },
+              },
+            ),
+            ...commandSeq("goal", "resume"),
+            ...activeSeq({ [SESSION]: { type: "running" } }),
+            goalEv(nativeGoal("complete")),
+            execOk(),
+            ...req("mcp.remove", "<any>"),
+          ],
+          { version: "2.2.5" },
+        );
+        yield* setMcpSession(mcp, undefined, { queuedWork: Effect.succeed(queuedWork) });
+        const started = yield* thread.startTurn("/goal Write proof.txt").pipe(Effect.forkScoped);
+        yield* TestClock.adjust("250 millis");
+        yield* (yield* Fiber.join(started)).awaitTerminal();
+        assert.equal((yield* thread.turn("/goal B")).terminal.status, "completed");
+        const notices = harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) => (e.turnItem.type === "system_notice" ? [e.turnItem.message] : []));
+        assert.deepEqual(notices, [
+          "Objective is too long. T3 Code is resuming the previous goal: Write proof.txt",
+        ]);
+      }),
+  );
+
+  it.effect("ends a goal run whose pause OpenCode applied without answering or reporting", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      const { harness, thread } = yield* openResumed(
+        [
+          ...req("mcp.add", "<any>", null),
+          ...promptSeq(),
+          execStart(),
+          goalEv(nativeGoal("active")),
+          stepEnded({ input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }),
+          out("session.command", { sessionID: SESSION, name: "goal", text: "pause" }),
+          execOk(),
+          ...req("rpc.call", "<any>", { output: nativeGoal("active") }),
+          ...req("rpc.call", "<any>", { output: nativeGoal("paused") }),
+          ...req("mcp.remove", "<any>"),
+        ],
+        { version: "2.2.5" },
+      );
+      yield* setMcpSession(mcp, undefined, { queuedWork: Effect.succeed("message") });
+      const started = yield* thread.startTurn("Work").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("250 millis");
+      const turn = yield* Fiber.join(started);
+      const goals = () =>
+        harness.eventsOf("provider_thread.updated").filter((e) => e.providerThread.goal);
+      yield* harness.awaitMatchingEvent(() => goals().length > 1, "goal read after the round");
+      yield* TestClock.adjust("5 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isTrue(goals().at(-1)?.providerThread.goal?.resumeOnWake);
+    }),
+  );
+
+  it.effect("keeps the resume mark when OpenCode pauses a goal without answering in time", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      const { harness, thread } = yield* openResumed(
+        [
+          ...req("mcp.add", "<any>", null),
+          ...promptSeq(),
+          execStart(),
+          goalEv(nativeGoal("active")),
+          execOk(),
+          out("session.command", { sessionID: SESSION, name: "goal", text: "pause" }),
+          ...req("rpc.call", "<any>", { output: nativeGoal("paused") }),
+          ...req("rpc.call", "<any>", { output: nativeGoal("paused") }),
+          ...req("mcp.remove", "<any>"),
+        ],
+        { version: "2.2.5" },
+      );
+      yield* setMcpSession(mcp, undefined, { queuedWork: Effect.succeed("message") });
+      const started = yield* thread.startTurn("Work").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("250 millis");
+      const turn = yield* Fiber.join(started);
+      yield* harness.awaitMatchingEvent(
+        (event) =>
+          event.type === "provider_thread.updated" &&
+          event.providerThread.goal?.status === "active",
+        "active goal",
+      );
+      yield* TestClock.adjust("5 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isTrue(
+        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.resumeOnWake,
+      );
+    }),
+  );
+
+  it.effect("lets a queued message run between OpenCode goal rounds, then resumes the goal", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      const queued = yield* Ref.make<"message" | undefined>("message");
+      const text = "Follow $greet";
+      const { harness, thread } = yield* openResumed(
+        [
+          ...req("mcp.add", "<any>", null),
+          ...req("command.list", "<any>", dirResp([{ name: "goal" }])),
+          ...req(
+            "skill.list",
+            "<any>",
+            dirResp([
+              { id: "greet", name: "greet", path: "/skills/greet/SKILL.md", content: "Say hello." },
+            ]),
+          ),
+          ...msgList([]),
+          ...req("session.command", {
+            sessionID: SESSION,
+            name: "goal",
+            text,
+            skills: [{ id: "greet" }],
+          }),
+          ...activeSeq({ [SESSION]: { type: "running" } }),
+          goalEv(nativeGoal("active")),
+          stepEnded({ input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }),
+          out("session.command", { sessionID: SESSION, name: "goal", text: "pause" }),
+          goalEv(nativeGoal("paused")),
+          reply("session.command", null),
+          execOk(),
+          ...req("rpc.call", "<any>", { output: nativeGoal("paused") }),
+          ...req("mcp.add", "<any>", null),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          out("session.command", { sessionID: SESSION, name: "goal", text: "resume" }),
+          goalEv(nativeGoal("active")),
+          reply("session.command", null),
+          ...req("rpc.call", "<any>", { output: nativeGoal("active") }),
+          execStart(),
+          goalEv(nativeGoal("complete")),
+          execOk(),
+          ...req("mcp.remove", "<any>"),
+        ],
+        { version: "2.2.5" },
+      );
+      yield* setMcpSession(mcp, undefined, { queuedWork: Ref.get(queued) });
+      const started = yield* thread.startTurn(`/goal ${text}`).pipe(Effect.forkScoped);
+      yield* TestClock.adjust("250 millis");
+      assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+      const goals = () =>
+        harness
+          .eventsOf("provider_thread.updated")
+          .flatMap((e) => (e.providerThread.goal ? [e.providerThread.goal] : []));
+      assert.isTrue(goals().at(-1)?.resumeOnWake);
+      yield* Ref.set(queued, undefined);
+      assert.equal((yield* thread.turn("Queued message")).terminal.status, "completed");
+      assert.equal(goals().at(-1)?.status, "complete");
+    }),
+  );
+
+  it.effect("stops a resumed OpenCode goal whose execution starts after Stop", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      const queued = yield* Ref.make<"message" | undefined>("message");
+      const gate = makeProviderReplayGate(["late-start"]);
+      const { harness, thread } = yield* openResumed(
+        [
+          ...req("mcp.add", "<any>", null),
+          ...promptSeq(),
+          execStart(),
+          goalEv(nativeGoal("active")),
+          execOk(),
+          ...req("session.command", { sessionID: SESSION, name: "goal", text: "pause" }),
+          ...req("rpc.call", "<any>", { output: nativeGoal("paused") }),
+          ...req("mcp.add", "<any>", null),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          out("session.command", { sessionID: SESSION, name: "goal", text: "resume" }),
+          goalEv(nativeGoal("active")),
+          ...interruptSeq(SESSION, false),
+          ev("session.execution.started", { sessionID: SESSION }, "late-start"),
+          ...interruptSeq(),
+          goalEv(nativeGoal("paused")),
+          ...req("rpc.call", "<any>", { output: nativeGoal("paused") }),
+          ...req("mcp.remove", "<any>"),
+        ],
+        { version: "2.2.5", replayGate: gate },
+      );
+      yield* setMcpSession(mcp, undefined, { queuedWork: Ref.get(queued) });
+      const started = yield* thread.startTurn("Work").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("250 millis");
+      assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+      yield* Ref.set(queued, undefined);
+      const goalEvents = () => harness.eventsOf("provider_thread.updated");
+      const turn = yield* thread.startTurn("Queued message");
+      const statuses = () => goalEvents().map((e) => e.providerThread.goal?.status);
+      yield* harness.awaitMatchingEvent(
+        () => statuses().lastIndexOf("active") > statuses().indexOf("paused"),
+        "resumed goal",
+      );
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      const stoppedAt = goalEvents().length;
+      gate.release("late-start");
+      yield* harness.awaitMatchingEvent(
+        () => statuses().slice(stoppedAt).includes("paused"),
+        "goal stopped after its late start",
       );
     }),
   );

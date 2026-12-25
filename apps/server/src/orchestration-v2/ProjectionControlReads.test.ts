@@ -32,6 +32,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
+import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import { makeProviderSession } from "../../testkit/PersistenceFixtures.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
@@ -488,6 +489,14 @@ it.effect("controls and replies read only their exact durable targets", () =>
               layerSessions,
               layerEvents,
               McpAppModelContext.layerEmpty,
+              Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
+                resolve: ({ thread }) =>
+                  Effect.succeed({
+                    runtimeMode: thread.runtimeMode,
+                    interactionMode: thread.interactionMode,
+                    cwd: thread.worktreePath,
+                  }),
+              }),
             ),
           ),
         ),

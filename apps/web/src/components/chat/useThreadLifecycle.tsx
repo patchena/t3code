@@ -27,6 +27,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  parseGoalCommand,
   type ProviderDriverKind,
   type ScopedThreadRef,
   type ThreadId,
@@ -59,6 +60,7 @@ import { AlarmClockIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { titleRegenerationToast } from "../threadTitleRegenerationToast";
 import { newMessageId } from "~/lib/utils";
+import type { ProviderInstanceEntry } from "../../providerInstances";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { getClientSettings } from "../../hooks/useSettings";
 import { eventDocument, useOwnerWindow } from "../../lib/ownerWindow";
@@ -131,6 +133,7 @@ interface ThreadLifecycleInput {
   readonly activeThreadShell: EnvironmentThreadShell | null;
   /** The driver of the started thread's provider, which decides its goal controls. */
   readonly threadDriver: ProviderDriverKind | null;
+  readonly threadProviderEntry: ProviderInstanceEntry | undefined;
   /** The usage-limit recovery banner shows this snooze and its Wake now. */
   readonly limitRecoveryHoldsSnooze: boolean;
   readonly activeLatestRun: EnvironmentThreadShell["latestRun"];
@@ -186,6 +189,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     activeThreadKey,
     activeThreadShell,
     threadDriver,
+    threadProviderEntry,
     activeLatestRun,
     limitRecoveryHoldsSnooze,
     activeProjectCwd,
@@ -599,10 +603,25 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
 
   const sendStandaloneCommand = async (text: string, failureMessage: string) => {
     if (!activeThread || !clientSettingsHydrated || sendInFlightRef.current) return;
-    const context = composerRef.current?.getSendContext();
-    if (!context?.providerAvailable) return;
-
     const threadId = activeThread.id;
+    const isGoalCommand = parseGoalCommand({ text }) !== null;
+    let selection: Pick<EnvironmentThreadShell, "modelSelection" | "runtimeMode">;
+    if (isGoalCommand) {
+      if (
+        serverConfig !== null &&
+        !(threadProviderEntry?.enabled && threadProviderEntry.isAvailable)
+      ) {
+        const provider = threadProviderEntry?.displayName ?? activeThread.modelSelection.instanceId;
+        setThreadError(threadId, messages(msg`${{ provider }} provider is unavailable.`));
+        return;
+      }
+      selection = activeThread;
+    } else {
+      const context = composerRef.current?.getSendContext();
+      if (!context?.providerAvailable) return;
+      selection = { modelSelection: context.selectedModelSelection, runtimeMode };
+    }
+
     const messageId = newMessageId();
     const createdAt = new Date().toISOString();
     sendInFlightRef.current = true;
@@ -622,23 +641,27 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     ]);
     scrollToEnd();
     // Commands settle into a result, so this always runs.
-    const settingsResult = await persistThreadSettingsForNextTurn({
-      threadId,
-      createdAt,
-      ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
-      runtimeMode,
-      interactionMode: DEFAULT_INTERACTION_MODE,
-    });
+    const settingsResult = isGoalCommand
+      ? null
+      : await persistThreadSettingsForNextTurn({
+          threadId,
+          createdAt,
+          ...(localCheckoutBranchMismatch
+            ? { branch: localCheckoutBranchMismatch.currentBranch }
+            : {}),
+          runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+        });
     const result =
-      settingsResult._tag === "Failure"
+      settingsResult?._tag === "Failure"
         ? settingsResult
         : await startThreadTurn({
             environmentId,
             input: {
               threadId,
               message: { messageId, role: "user", text, attachments: [] },
-              modelSelection: context.selectedModelSelection,
-              runtimeMode,
+              modelSelection: selection.modelSelection,
+              runtimeMode: selection.runtimeMode,
               interactionMode: DEFAULT_INTERACTION_MODE,
               createdAt,
             },

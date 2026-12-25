@@ -52,6 +52,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { makeMcpSession } from "@t3tools/provider-testing/mcpSession";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -1566,10 +1567,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("a skill mentioned in a steer is not sent to Codex as plain text", () =>
+  it.effect("a skill mentioned in a steer carries the path of its instructions", () =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();
-      const { adapter, thread, controller } = yield* openCodexHarness({
+      const { thread, controller } = yield* openCodexHarness({
         scenario: "steer-skill-mention",
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
@@ -1600,28 +1601,18 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       });
       const turn = yield* thread.startTurn("Work.");
       yield* turn.awaitStarted();
-      const steered = yield* turn.steer("then run $zebra-probe").pipe(Effect.result);
-      const needsOwnTurn = (text: string) =>
-        adapter.needsOwnTurn!({ text, providerThreadId: thread.currentProviderThread().id });
-      assert.isTrue(yield* needsOwnTurn("then run $zebra-probe"));
-      assert.isFalse(yield* needsOwnTurn("then check $HOME/cache"));
+      yield* turn.steer("then run $zebra-probe, not $HOME/cache");
       yield* Deferred.succeed(release, undefined);
       yield* turn.awaitTerminal();
 
-      // Either the skill is bound to the steer, or the steer is declined and runs as its own turn.
-      const steers = controller.requests().filter((request) => request.method === "turn/steer");
-      if (steered._tag === "Failure") {
-        assert.equal(steered.failure._tag, "ProviderAdapterSteerDeclinedError");
-        assert.lengthOf(steers, 0);
-      } else {
-        const params = steers[0]?.params as
-          | { readonly input: ReadonlyArray<{ readonly type: string }> }
-          | undefined;
-        assert.isTrue(
-          params?.input.some((item) => item.type === "skill"),
-          "the steer carried the skill mention as plain text",
-        );
-      }
+      const steer = controller.requests().find((request) => request.method === "turn/steer");
+      const { input } = steer!.params as {
+        readonly input: ReadonlyArray<{ readonly text: string }>;
+      };
+      assert.match(
+        input[0]!.text,
+        /^then run zebra-probe \[The user invoked this skill\. Follow the instructions at: .*\/zebra-probe\/SKILL\.md\], not \$HOME\/cache$/u,
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -2616,15 +2607,9 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
             },
           },
         });
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("test"),
-          threadId: thread.threadId,
-          providerSessionId: "context-session",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer test",
-          browserToolsAvailable: true,
-        });
+        yield* (yield* McpProviderSessions.McpProviderSessions).set(
+          makeMcpSession(thread.threadId),
+        );
         const { terminal } = yield* thread.turn("work", { modelSelection });
         assert.equal(terminal.status, "completed");
         if (restores) {
@@ -6983,6 +6968,43 @@ describe("CodexAdapter native goals", () => {
     createdAt: 1_782_622_440,
     updatedAt: 1_782_622_450,
   });
+  const makeGoalStore = (initialStatus?: string) => {
+    let goal = initialStatus === undefined ? null : { objective, status: initialStatus };
+    const current = (threadId: string) =>
+      goal === null ? null : { ...codexGoal(threadId, goal.status), objective: goal.objective };
+    return {
+      current: () => goal,
+      report: (status: string) => {
+        goal = { objective: goal?.objective ?? objective, status };
+      },
+      request: <E>(
+        method: string,
+        params: unknown,
+        fallback: () => Effect.Effect<unknown, E>,
+      ): Effect.Effect<unknown, E> =>
+        Effect.suspend(() => {
+          const p = params as {
+            readonly threadId: string;
+            readonly objective?: string;
+            readonly status?: string;
+          };
+          if (method === "thread/goal/get") return Effect.succeed({ goal: current(p.threadId) });
+          if (method === "thread/goal/clear") {
+            const cleared = goal !== null;
+            goal = null;
+            return Effect.succeed({ cleared });
+          }
+          if (method === "thread/goal/set") {
+            goal = {
+              objective: p.objective ?? goal?.objective ?? objective,
+              status: p.status ?? goal?.status ?? "active",
+            };
+            return Effect.succeed({ goal: current(p.threadId) });
+          }
+          return fallback();
+        }),
+    };
+  };
   const providerGoals = (harness: AdapterHarness.AdapterHarness) =>
     harness.eventsOf("provider_thread.updated").map((e) => e.providerThread.goal?.status ?? null);
 
@@ -7183,83 +7205,563 @@ describe("CodexAdapter native goals", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect(
-    "pauses a goal at once while a delegated task will wake the thread and resumes on wake",
-    () =>
+  it.effect.each([
+    ["hasPendingWake", true],
+    ["queuedWork", "message"],
+  ] as const)("pauses a goal at once for %s and resumes with the next message", ([hook, waiting]) =>
+    Effect.gen(function* () {
+      const lookupStarted = yield* Deferred.make<void>();
+      const lookupAnswered = yield* Deferred.make<void>();
+      let turnNum = 0;
+      const goals = makeGoalStore();
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "goal-paused-for-wake",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => goals.request(method, params, fallback),
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (turnNum++ === 0) {
+                yield* controller.emitGoalUpdated({
+                  threadId,
+                  turnId,
+                  status: "active",
+                  tokensUsed: 10,
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                yield* controller.emitTurnStarted({ threadId, turnId: "goal-turn-2" });
+                return;
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+          onTurnInterrupt: ({ threadId, turnId, controller }) =>
+            controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+        },
+      });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set(
+        makeMcpSession(thread.threadId, {
+          [hook]: Deferred.succeed(lookupStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(lookupAnswered)),
+            Effect.as(waiting),
+          ),
+        }),
+      );
+      const turn = yield* thread.startTurn("Delegate and wait");
+      yield* Deferred.await(lookupStarted);
+      yield* Deferred.succeed(lookupAnswered, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isTrue(
+        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.resumeOnWake,
+      );
+      yield* thread.turn("/goal");
+      yield* thread.turn("Child finished");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.goal?.status === "active",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["/goal", "/compact"] as const)(
+    "resumes a goal paused for queued work after %s when nothing else waits",
+    (command) =>
       Effect.gen(function* () {
-        const lookupStarted = yield* Deferred.make<void>();
-        const lookupAnswered = yield* Deferred.make<void>();
+        const queued = yield* Ref.make<"message" | undefined>("message");
+        const goals = makeGoalStore("active");
         let turnNum = 0;
         const { harness, thread } = yield* openCodexHarness({
-          scenario: "goal-paused-for-wake",
+          scenario: "goal-resumed-after-control",
           client: {
             onRequest: (method, params, ctrl, fallback) => {
-              const p = params as { readonly threadId?: string; readonly status?: string };
-              if (method === "thread/goal/get") {
-                return Effect.succeed({ goal: codexGoal(p.threadId!, "paused", 10) });
-              }
-              if (method === "thread/goal/set") {
-                const goal = codexGoal(p.threadId!, p.status!, 10);
-                return (
-                  p.status === "active"
-                    ? ctrl.schedule(
-                        ctrl.emitGoalUpdated({
-                          threadId: p.threadId!,
-                          status: "active",
-                          tokensUsed: 10,
+              const p = params as { readonly threadId: string; readonly status?: string };
+              const { threadId } = p;
+              if (method === "thread/compact/start") {
+                return ctrl
+                  .schedule(
+                    ctrl.emitTurnStarted({ threadId, turnId: "compact-turn" }).pipe(
+                      Effect.andThen(
+                        ctrl.completeTurn({
+                          threadId,
+                          turnId: "compact-turn",
+                          status: "completed",
                         }),
-                      )
-                    : Effect.void
-                ).pipe(Effect.as({ goal }));
+                      ),
+                    ),
+                  )
+                  .pipe(Effect.as({}));
               }
-              return fallback();
+              if (method === "thread/goal/set" && p.status === "active") {
+                const turnId = "resumed-goal-turn";
+                return ctrl
+                  .schedule(
+                    Effect.gen(function* () {
+                      yield* ctrl.emitTurnStarted({ threadId, turnId });
+                      yield* ctrl.emitGoalUpdated({ threadId, turnId, status: "complete" });
+                      yield* ctrl.completeTurn({ threadId, turnId, status: "completed" });
+                    }),
+                  )
+                  .pipe(Effect.andThen(goals.request(method, params, fallback)));
+              }
+              return goals.request(method, params, fallback);
             },
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
                 if (turnNum++ === 0) {
-                  yield* controller.emitGoalUpdated({
-                    threadId,
-                    turnId,
-                    status: "active",
-                    tokensUsed: 10,
-                  });
-                  yield* controller.completeTurn({ threadId, turnId, status: "completed" });
-                  yield* controller.emitTurnStarted({ threadId, turnId: "goal-turn-2" });
-                  return;
+                  yield* controller.emitGoalUpdated({ threadId, turnId, status: "active" });
                 }
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
               }),
-            onTurnInterrupt: ({ threadId, turnId, controller }) =>
-              controller.completeTurn({ threadId, turnId, status: "interrupted" }),
           },
         });
-        yield* (yield* McpProviderSessions.McpProviderSessions).set({
-          environmentId: EnvironmentId.make("test"),
-          threadId: thread.threadId,
-          providerSessionId: "wake-session",
-          providerInstanceId: ProviderInstanceId.make("codex"),
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer test",
-          browserToolsAvailable: true,
-          hasPendingWake: Deferred.succeed(lookupStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(lookupAnswered)),
-            Effect.as(true),
-          ),
-        });
-        const turn = yield* thread.startTurn("Delegate and wait");
-        yield* Deferred.await(lookupStarted);
-        yield* Deferred.succeed(lookupAnswered, undefined);
-        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        yield* (yield* McpProviderSessions.McpProviderSessions).set(
+          makeMcpSession(thread.threadId, { queuedWork: Ref.get(queued) }),
+        );
+        yield* thread.turn("Work");
         assert.isTrue(
           harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.resumeOnWake,
         );
-        yield* thread.turn("/goal");
-        yield* thread.turn("Child finished");
-        yield* harness.awaitEventOf(
-          "provider_thread.updated",
-          (e) => e.providerThread.goal?.status === "active",
+        yield* Ref.set(queued, undefined);
+        const turn = yield* command === "/compact"
+          ? thread.compact(command)
+          : thread.startTurn(command);
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "completed");
+        assert.equal(terminal.providerTurnId, yield* deriveCodexTurnId("resumed-goal-turn"));
+        assert.equal(providerGoals(harness).at(-1), "complete");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "sets a goal with skill paths and switches it under a running turn while delegated tasks still run",
+    () =>
+      Effect.gen(function* () {
+        const goals = makeGoalStore();
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: "goal-changed-mid-turn",
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "skills/list") {
+                return Effect.succeed({
+                  data: [
+                    {
+                      cwd: "/repo",
+                      errors: [],
+                      skills: [
+                        {
+                          name: "review",
+                          description: "Reviews.",
+                          enabled: true,
+                          path: "/skills/review/SKILL.md",
+                          scope: "repo",
+                        },
+                      ],
+                    },
+                  ],
+                });
+              }
+              return goals.request(method, params, fallback);
+            },
+          },
+        });
+        yield* (yield* McpProviderSessions.McpProviderSessions).set(
+          makeMcpSession(thread.threadId, { hasPendingWake: Effect.succeed(true) }),
+        );
+        const turn = yield* thread.startTurn("/goal A with $review");
+        const nativeTurnId = (yield* turn.awaitStarted()).nativeTurnRef!.nativeId!;
+        const nativeThreadId = thread.currentProviderThread().nativeThreadRef!.nativeId!;
+        const skill =
+          "review [The user invoked this skill. Follow the instructions at: /skills/review/SKILL.md]";
+        const started = controller.requests();
+        const goalSet = started.find((r) => r.method === "thread/goal/set")!;
+        assert.equal(
+          (goalSet.params as { readonly objective: string }).objective,
+          `A with ${skill}`,
+        );
+        const turnStart = started.find((r) => r.method === "turn/start")!;
+        const { input } = turnStart.params as {
+          readonly input: ReadonlyArray<{ readonly type: string; readonly text?: string }>;
+        };
+        assert.match(input.find((item) => item.type === "text")!.text!, /: A with \$review$/u);
+        const objective = `B with ${skill}`;
+        const before = controller.requests().length;
+        yield* turn.steer("/goal B with $review");
+        assert.deepEqual(
+          controller
+            .requests()
+            .slice(before)
+            .filter((r) => r.method === "thread/goal/set")
+            .map((r) => [r.method, r.params]),
+          [["thread/goal/set", { threadId: nativeThreadId, objective }]],
+        );
+        yield* harness.awaitEventOf("steer.updated", (e) => e.status === "completed");
+
+        yield* controller.completeTurn({
+          threadId: nativeThreadId,
+          turnId: nativeTurnId,
+          status: "completed",
+        });
+        yield* controller.emitTurnStarted({ threadId: nativeThreadId, turnId: "goal-b-turn" });
+        yield* controller.emitGoalUpdated({
+          threadId: nativeThreadId,
+          turnId: "goal-b-turn",
+          objective,
+          status: "complete",
+        });
+        yield* controller.completeTurn({
+          threadId: nativeThreadId,
+          turnId: "goal-b-turn",
+          status: "completed",
+        });
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "completed");
+        assert.equal(terminal.providerTurnId, yield* deriveCodexTurnId("goal-b-turn"));
+        assert.notInclude(
+          controller.requests().map((r) => r.method),
+          "turn/interrupt",
+        );
+        assert.equal(thread.currentProviderThread().goal?.objective, objective);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a goal set mid-turn active when Codex answers after the grace window", () =>
+    Effect.gen(function* () {
+      const setRequested = yield* Deferred.make<void>();
+      const setAnswered = yield* Deferred.make<void>();
+      const goals = makeGoalStore("active");
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "goal-set-mid-turn-slowly",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            if (method === "skills/list") return Effect.never;
+            const respond = goals.request(method, params, fallback);
+            return method === "thread/goal/set"
+              ? Deferred.succeed(setRequested, undefined).pipe(
+                  Effect.andThen(Deferred.await(setAnswered)),
+                  Effect.andThen(respond),
+                )
+              : respond;
+          },
+        },
+      });
+      const turn = yield* thread.startTurn("Work");
+      const turnId = (yield* turn.awaitStarted()).nativeTurnRef!.nativeId!;
+      const threadId = thread.currentProviderThread().nativeThreadRef!.nativeId!;
+      yield* controller.emitGoalUpdated({ threadId, turnId, status: "active" });
+      const steer = yield* turn
+        .steer("/goal B with $review")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("5 seconds");
+      yield* Deferred.await(setRequested);
+      yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+      yield* TestClock.adjust("6 seconds");
+      assert.isEmpty(harness.terminals());
+      yield* Deferred.succeed(setAnswered, undefined);
+      yield* Fiber.join(steer);
+      yield* TestClock.adjust("4 seconds");
+      assert.isEmpty(harness.terminals());
+      assert.lengthOf(
+        controller.requests().filter((r) => r.method === "thread/goal/set"),
+        1,
+      );
+      const notices = harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "system_notice" ? [e.turnItem.title] : []));
+      assert.deepEqual(notices, ["Skills"]);
+      yield* controller.emitTurnStarted({ threadId, turnId: "goal-b-turn" });
+      yield* controller.emitGoalUpdated({ threadId, turnId: "goal-b-turn", status: "complete" });
+      yield* controller.completeTurn({ threadId, turnId: "goal-b-turn", status: "completed" });
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.providerTurnId, yield* deriveCodexTurnId("goal-b-turn"));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { command: "/goal pause", ends: true },
+    { command: "/goal B", ends: false },
+  ])(
+    "holds a turn that ends during $command instead of pausing the goal for queued work",
+    ({ command, ends }) =>
+      Effect.gen(function* () {
+        const setRequested = yield* Deferred.make<void>();
+        const setAnswered = yield* Deferred.make<void>();
+        const queued = yield* Ref.make<"message" | undefined>("message");
+        const goals = makeGoalStore("active");
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: "goal-command-races-auto-pause",
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              const respond = goals.request(method, params, fallback);
+              return method === "thread/goal/set"
+                ? Deferred.succeed(setRequested, undefined).pipe(
+                    Effect.andThen(Deferred.await(setAnswered)),
+                    Effect.andThen(respond),
+                  )
+                : respond;
+            },
+          },
+        });
+        yield* (yield* McpProviderSessions.McpProviderSessions).set(
+          makeMcpSession(thread.threadId, { queuedWork: Ref.get(queued) }),
+        );
+        const sets = () => controller.requests().filter((r) => r.method === "thread/goal/set");
+        const turn = yield* thread.startTurn("Work");
+        const turnId = (yield* turn.awaitStarted()).nativeTurnRef!.nativeId!;
+        const threadId = thread.currentProviderThread().nativeThreadRef!.nativeId!;
+        yield* controller.emitGoalUpdated({ threadId, turnId, status: "active" });
+        const steer = yield* turn.steer(command).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(setRequested);
+        yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+        assert.isEmpty(harness.terminals());
+        assert.lengthOf(sets(), 1);
+        if (!ends) yield* Ref.set(queued, undefined);
+        yield* Deferred.succeed(setAnswered, undefined);
+        yield* Fiber.join(steer);
+        assert.lengthOf(sets(), 1);
+        if (ends) {
+          assert.equal((yield* turn.awaitTerminal()).status, "completed");
+          const goal = harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal;
+          assert.equal(goal?.status, "paused");
+          assert.isUndefined(goal?.resumeOnWake);
+          return;
+        }
+        assert.isEmpty(harness.terminals());
+        yield* controller.emitTurnStarted({ threadId, turnId: "goal-b-turn" });
+        yield* controller.emitGoalUpdated({ threadId, turnId: "goal-b-turn", status: "complete" });
+        yield* controller.completeTurn({ threadId, turnId: "goal-b-turn", status: "completed" });
+        assert.equal(
+          (yield* turn.awaitTerminal()).providerTurnId,
+          yield* deriveCodexTurnId("goal-b-turn"),
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    {
+      name: "paused for a queued goal that is too long",
+      pausedFor: "goal-change",
+      next: `/goal ${"x".repeat(4_001)}`,
+      completesFirst: false,
+    },
+    {
+      name: "paused for a queued goal that Codex rejects after an automatic completion",
+      pausedFor: "goal-change",
+      next: "/goal B",
+      completesFirst: true,
+    },
+    {
+      name: "waiting to resume when Codex rejects a new goal",
+      pausedFor: "message",
+      next: "/goal B",
+      completesFirst: false,
+    },
+  ] as const)("resumes the goal $name", ({ pausedFor, next, completesFirst }) =>
+    Effect.gen(function* () {
+      const queued = yield* Ref.make<typeof pausedFor | undefined>(pausedFor);
+      const goals = makeGoalStore();
+      let reported: string | undefined = "active";
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "queued-goal-change-fails",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            const p = params as { readonly objective?: string };
+            return method === "thread/goal/set" && p.objective === "B"
+              ? Effect.fail(codexRpcError(method, -32000, "goal store is busy"))
+              : goals.request(method, params, fallback);
+          },
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (reported !== undefined) {
+                goals.report(reported);
+                yield* controller.emitGoalUpdated({ threadId, turnId, status: reported });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set(
+        makeMcpSession(thread.threadId, { queuedWork: Ref.get(queued) }),
+      );
+      yield* thread.turn("Work");
+      assert.equal(providerGoals(harness).at(-1), "paused");
+      if (completesFirst) {
+        reported = undefined;
+        yield* thread.turn("A delegated task finished.", { createdBy: "agent" });
+      }
+      yield* Ref.set(queued, undefined);
+      reported = "complete";
+      const turn = yield* thread.startTurn(next);
+      const notice = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "system_notice",
+      );
+      assert.equal(notice.turnItem.title, "Goal command failed");
+      assert.include(
+        notice.turnItem.type === "system_notice" ? notice.turnItem.message : "",
+        `resuming the previous goal: ${objective}`,
+      );
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.equal(providerGoals(harness).at(-1), "complete");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a goal when the turn replacing it is interrupted between clear and set", () =>
+    Effect.gen(function* () {
+      const setRequested = yield* Deferred.make<void>();
+      const setAnswered = yield* Deferred.make<void>();
+      const goals = makeGoalStore("paused");
+      const { thread } = yield* openCodexHarness({
+        scenario: "goal-replacement-interrupted",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            const respond = goals.request(method, params, fallback);
+            return method === "thread/goal/set"
+              ? Deferred.succeed(setRequested, undefined).pipe(
+                  Effect.andThen(Deferred.await(setAnswered)),
+                  Effect.andThen(respond),
+                )
+              : respond;
+          },
+        },
+      });
+      const starting = yield* thread
+        .startTurn("/goal B")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(setRequested);
+      const interrupting = yield* Fiber.interrupt(starting).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(setAnswered, undefined);
+      yield* Fiber.join(interrupting);
+      assert.deepEqual(goals.current(), { objective: "B", status: "paused" });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("still resumes a goal whose pause for queued work Codex reports late", () =>
+    Effect.gen(function* () {
+      const pauseRequested = yield* Deferred.make<void>();
+      const goals = makeGoalStore();
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: "goal-paused-late",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "thread/goal/set"
+              ? Deferred.succeed(pauseRequested, undefined).pipe(Effect.andThen(Effect.never))
+              : goals.request(method, params, fallback),
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitGoalUpdated({ threadId, turnId, status: "active" });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set(
+        makeMcpSession(thread.threadId, { queuedWork: Effect.succeed("message") }),
+      );
+      const turn = yield* thread.startTurn("Work");
+      yield* Deferred.await(pauseRequested);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      yield* controller.emitGoalUpdated({ threadId: nativeThreadId(), status: "active" });
+      yield* controller.emitGoalUpdated({ threadId: nativeThreadId(), status: "paused" });
+      const updated = yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.goal?.status === "paused",
+      );
+      assert.isTrue(updated.providerThread.goal?.resumeOnWake);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a goal set while the goal it replaces is being resumed after /compact", () =>
+    Effect.gen(function* () {
+      const queued = yield* Ref.make<"message" | undefined>("message");
+      const resumeRequested = yield* Deferred.make<void>();
+      const resumeAnswered = yield* Deferred.make<void>();
+      const goals = makeGoalStore();
+      let resumes = 0;
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: "goal-set-during-resume",
+        client: {
+          onRequest: (method, params, ctrl, fallback) => {
+            const p = params as { readonly threadId: string; readonly status?: string };
+            if (method === "thread/compact/start") {
+              const { threadId } = p;
+              const turnId = "compact-turn";
+              return ctrl
+                .schedule(
+                  ctrl
+                    .emitTurnStarted({ threadId, turnId })
+                    .pipe(
+                      Effect.andThen(ctrl.completeTurn({ threadId, turnId, status: "completed" })),
+                    ),
+                )
+                .pipe(Effect.as({}));
+            }
+            const respond = goals.request(method, params, fallback);
+            return method === "thread/goal/set" && p.status === "active" && resumes++ === 0
+              ? Deferred.succeed(resumeRequested, undefined).pipe(
+                  Effect.andThen(Deferred.await(resumeAnswered)),
+                  Effect.andThen(respond),
+                )
+              : respond;
+          },
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              goals.report("active");
+              yield* controller.emitGoalUpdated({ threadId, turnId, status: "active" });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set(
+        makeMcpSession(thread.threadId, { queuedWork: Ref.get(queued) }),
+      );
+      yield* thread.turn("Work");
+      yield* Ref.set(queued, undefined);
+      const turn = yield* thread.compact("/compact");
+      yield* Deferred.await(resumeRequested);
+      yield* turn.steer("/goal B");
+      yield* Deferred.succeed(resumeAnswered, undefined);
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(goals.current(), { objective: "B", status: "active" });
+      const threadId = nativeThreadId();
+      const turnId = "goal-b-turn";
+      yield* controller.emitTurnStarted({ threadId, turnId });
+      yield* controller.emitGoalUpdated({ threadId, turnId, objective: "B", status: "complete" });
+      yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+      assert.equal((yield* turn.awaitTerminal()).providerTurnId, yield* deriveCodexTurnId(turnId));
+      assert.equal(providerGoals(harness).at(-1), "complete");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("ends a goal run at its natural turn end while a goal change is queued", () =>
+    Effect.gen(function* () {
+      const goals = makeGoalStore("active");
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "goal-change-queued",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => goals.request(method, params, fallback),
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitGoalUpdated({ threadId, turnId, status: "active" });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set(
+        makeMcpSession(thread.threadId, {
+          queuedWork: Effect.succeed("goal-change"),
+          hasPendingWake: Effect.succeed(true),
+        }),
+      );
+      const turn = yield* thread.startTurn("Keep going");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.notInclude(
+        controller.requests().map((r) => r.method),
+        "turn/interrupt",
+      );
+      const goal = harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal;
+      assert.equal(goal?.status, "paused");
+      assert.isUndefined(goal?.resumeOnWake);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([

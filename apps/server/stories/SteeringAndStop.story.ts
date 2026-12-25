@@ -1,14 +1,16 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  MessageId,
   ProviderInstanceId,
   RuntimeRequestId,
   ScheduledTaskId,
 } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 
 describe("Spec: Steering & Completion Races", () => {
   const story = Story.make({ name: "steering-completion" });
@@ -332,39 +334,6 @@ describe("Spec: Steering & Completion Races", () => {
   });
 
   it.effect(
-    "moves a promoted message that needs its own turn to the front instead of steering",
-    () => {
-      const ownTurnStory = Story.make({
-        name: "needs-own-turn",
-        providers: {
-          codex: {
-            driver: "codex",
-            needsOwnTurn: ({ text }) => Effect.succeed(text.startsWith("/review")),
-          },
-        },
-      });
-      const t1 = Thread.ref("promote-own-turn");
-      return ownTurnStory(
-        Story.runningTurn(t1, "first"),
-        Story.when(Thread.queue(t1, "ordinary")),
-        Story.when(Thread.queue(t1, "/review changes")),
-        Story.runs(t1, ["running", "queued", "queued"]),
-
-        // Promoting "/review changes" does NOT call steerTurn; it jumps ahead of "ordinary".
-        Story.when(Thread.promoteQueued(t1, 1)),
-        Story.runs(t1, ["running", "queued", "queued"]),
-
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.turnStarts(t1, "/review changes"),
-        Story.emit(Provider.turnCompleted(t1)),
-
-        Story.turnStarts(t1, "ordinary"),
-        Story.runs(t1, ["completed", "completed", "running"]),
-      );
-    },
-  );
-
-  it.effect(
     "delivers approval decline with feedback to the provider and rejects responses to expired requests",
     () => {
       const t1 = Thread.ref("runtime-request-respond");
@@ -518,6 +487,225 @@ describe("Spec: Thread Stop & Held Queues", () => {
       );
     },
   );
+
+  // An interrupt here would be a provider call the story does not expect.
+  it.effect("changes a goal under a running turn where the provider can", () => {
+    const t1 = Thread.ref("goal-during-turn");
+    return story(
+      Story.runningTurn(t1, "/goal A"),
+      Story.when(Thread.steer(t1, "/goal B", { deliveryIntent: "auto" })),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "/goal B" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.runs(t1, ["running"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed"]),
+    );
+  });
+
+  it.effect("runs a goal sent as the turn ends before queued messages", () => {
+    const t1 = Thread.ref("goal-as-turn-ends");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "later")),
+      Story.emit(Provider.turnEnded(t1)),
+      Story.when(Thread.steer(t1, "/goal B", { deliveryIntent: "auto" })),
+      Story.runs(t1, ["running", "queued", "queued"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "/goal B"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "later"),
+    );
+  });
+
+  it.effect("reads the skills a steer quotes from the steered thread's folder", () => {
+    const opener = Thread.ref("session-opener");
+    const steered = Thread.ref("steered");
+    const worktreePath = import.meta.dirname;
+    const citation = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("env"),
+      threadId: steered,
+      messageId: MessageId.make("message"),
+      text: "$deploy it",
+      start: 0,
+      end: 10,
+      prefix: "",
+      suffix: "",
+    });
+    return Story.make({
+      name: "steer-skill-folder",
+      providers: {
+        codex: {
+          driver: "codex",
+          skillNames: (cwd) => Effect.succeed(new Set(cwd === worktreePath ? ["deploy"] : [])),
+        },
+      },
+    })(
+      Story.runningTurn(opener, "first"),
+      Story.when(Thread.create(steered, { worktreePath })),
+      Story.when(Thread.send(steered, "second")),
+      Story.turnStarts(steered, "second"),
+      Story.when(Thread.steer(steered, `Explain ${citation}`)),
+      Story.call(Provider.steerTurn, { threadId: steered, text: /\$\u2060deploy it/ }),
+      Story.succeed(Provider.steerTurn),
+    );
+  });
+
+  it.effect("keeps a goal out of a scheduled task's separate session", () => {
+    const t1 = Thread.ref("goal-during-scheduled-run");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(
+        Thread.send(t1, "daily check", {
+          freshContext: true,
+          scheduledTaskId: ScheduledTaskId.make("task:daily"),
+        }),
+      ),
+      Story.turnStarts(t1, /daily check/),
+      Story.when(Thread.steer(t1, "/goal B", { deliveryIntent: "auto" })),
+      Story.runs(t1, ["completed", "running", "queued"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "/goal B"),
+    );
+  });
+
+  it.effect("keeps a newer goal clear behind the goal that already waits", () => {
+    const t1 = Thread.ref("goal-clear-after-waiting-goal");
+    return story(
+      Story.runningTurn(t1, "/goal A"),
+      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+      Story.when(Thread.queue(t1, "later")),
+      Story.when(Thread.steer(t1, "/goal B", { deliveryIntent: "auto" })),
+      Story.when(Thread.steer(t1, "/goal clear", { deliveryIntent: "auto" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "/goal B"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "/goal clear"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "later"),
+    );
+  });
+
+  it.effect("leaves a goal sent now at the head where the provider cannot apply it", () => {
+    const t1 = Thread.ref("goal-sent-now-at-head");
+    return Story.make({
+      name: "goal-sent-now-at-head",
+      providers: {
+        codex: { driver: "codex", capabilities: { turns: { appliesGoalsDuringTurn: false } } },
+      },
+    })(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "later")),
+      Story.when(Thread.steer(t1, "/goal B", { deliveryIntent: "auto" })),
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.runs(t1, ["running", "queued", "queued"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "/goal B"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "later"),
+    );
+  });
+
+  // An interrupt here would be a provider call the story does not expect.
+  it.effect("steers goal work that continues in the run of a finished compaction", () => {
+    const t1 = Thread.ref("goal-resumed-by-compaction");
+    return story(
+      Story.runningTurn(t1, "/goal A"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "/compact")),
+      Story.call(Provider.compactThread, { threadId: t1, text: "/compact" }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.when(Thread.queue(t1, "/goal B")),
+      Story.emit(Provider.turnContinued(t1)),
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "/goal B" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.when(Thread.steer(t1, "also check the docs", { deliveryIntent: "auto" })),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "also check the docs" }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(t1, ["completed", "running", "cancelled"]),
+    );
+  });
+
+  it.effect(
+    "keeps goals sent while the turn started in order once a lowered mode blocks them",
+    () => {
+      const t1 = Thread.ref("goals-parked-then-refused");
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.call(Provider.startTurn, { threadId: t1, text: "first" }),
+        Story.when(Thread.steer(t1, "/goal B", { deliveryIntent: "auto" })),
+        Story.when(Thread.steer(t1, "/goal C", { deliveryIntent: "auto" })),
+        Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(t1)),
+        Story.when(Thread.steer(t1, "/goal clear", { deliveryIntent: "auto" })),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "/goal B"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "/goal C"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "/goal clear"),
+      );
+    },
+  );
+
+  it.effect("keeps a goal clear behind a goal that waits behind a promoted command", () => {
+    const t1 = Thread.ref("goal-behind-promoted-command");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+      Story.when(Thread.steer(t1, "/goal B", { deliveryIntent: "auto" })),
+      Story.when(Thread.queue(t1, "/review changes")),
+      Story.when(Thread.promoteQueued(t1, 1)),
+      Story.when(Thread.steer(t1, "/goal clear", { deliveryIntent: "auto" })),
+      Story.runs(t1, ["running", "queued", "queued", "queued"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "/review changes"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "/goal B"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "/goal clear"),
+    );
+  });
+
+  it.effect("runs a goal the ending turn declined before queued messages", () => {
+    const t1 = Thread.ref("goal-declined-by-turn");
+    return story(
+      Story.runningTurn(t1, "/goal A"),
+      Story.when(Thread.queue(t1, "later")),
+      Story.when(Thread.steer(t1, "/goal B", { deliveryIntent: "auto" })),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "/goal B" }),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "/goal B"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "later"),
+    );
+  });
+
+  it.effect("applies a goal edited while its turn was still starting", () => {
+    const t1 = Thread.ref("goal-edited-while-starting");
+    return story(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      Story.call(Provider.startTurn, { threadId: t1, text: "first" }),
+      Story.when(Thread.steer(t1, "/goal B", { deliveryIntent: "auto" })),
+      Story.when(Thread.editQueued(t1, 0, { text: "/goal C" })),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "/goal C" }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed", "cancelled"]),
+    );
+  });
 
   it.effect("interrupts active background work items and holds queued follow-ups on Stop", () => {
     const t1 = Thread.ref("stop-background-work");

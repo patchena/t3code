@@ -139,7 +139,6 @@ export function goalNowItem(
   const controls = providerGoalControls({
     goal: input.goal,
     driver: input.driver,
-    busy: isWorking,
   });
   return {
     id: `goal:${input.threadId}`,

@@ -246,13 +246,13 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           {m(msg("No messages waiting in this queue."))}
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
+      {queuedRuns.map((queued, index) => {
+        const { run, text, attachments, context, message, promotionBlocked, promotionMovesFirst } =
+          queued;
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
         const canSteer =
-          !workspaceMissing &&
-          (workflow?.canPromoteToSteer ?? false) &&
-          (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
+          !workspaceMissing && (workflow?.canPromoteToSteer ?? false) && !promotionBlocked;
         const canSend =
           !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
@@ -321,7 +321,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                       ? [
                           {
                             id: "steer",
-                            title: m(msg("Send now")),
+                            title: promotionMovesFirst
+                              ? m(msg("Move this command to the front of the queue"))
+                              : m(msg("Send now")),
                             systemImage: "arrow.up",
                             disabled: !canSend,
                             group: "",
@@ -382,7 +384,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   >
                     <Icon name="arrow.up" size={13} color={theme.primaryForeground} />
                     <Text fontSize={14} fontWeight="medium" color={theme.primaryForeground}>
-                      {m(msg("Send now"))}
+                      {promotionMovesFirst ? m(msg("Move to front")) : m(msg("Send now"))}
                     </Text>
                   </View>
                 </Pressable>

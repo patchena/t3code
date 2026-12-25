@@ -3,13 +3,12 @@ import {
   CommandId,
   type OrchestrationV2Command,
   OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2GoalCommand,
-  type OrchestrationV2ProviderGoalStatus,
   type ModelSelection,
   type OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   ProviderInstanceId,
   type RunId,
+  runIsMaintenance,
   ThreadId,
 } from "@t3tools/contracts";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -79,37 +78,6 @@ export function isProviderSignOutPrompt(message: {
   return message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout";
 }
 
-export function isNativeMaintenanceCommand(message: {
-  readonly text: string;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
-}): boolean {
-  return (
-    message.attachments.length === 0 &&
-    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
-  );
-}
-
-/**
- * A goal command sent into active work stops that work when it starts or
- * replaces goal work, or ends a goal that is driving the run.
- */
-export function goalCommandStopsActiveRun(
-  command: OrchestrationV2GoalCommand,
-  goalStatus: OrchestrationV2ProviderGoalStatus | null,
-): boolean {
-  switch (command.type) {
-    case "set":
-    case "resume":
-      return true;
-    case "clear":
-    case "pause":
-      return goalStatus === "active";
-    case "show":
-      return false;
-  }
-}
-
 export function resolveMessageDispatch(
   projection: OrchestrationV2ThreadProjection,
   message: Pick<
@@ -138,8 +106,7 @@ export function resolveMessageDispatchIntent(
   if (mode.type !== "steer_active") return mode;
   // Compaction and sign-out cannot accept steers; queue follow-ups.
   const target = projection.runs.find((run) => run.id === mode.targetRunId);
-  const targetMessage = projection.messages.find((message) => message.id === target?.userMessageId);
-  if (targetMessage !== undefined && isNativeMaintenanceCommand(targetMessage)) {
+  if (target !== undefined && runIsMaintenance(target, projection)) {
     return { type: "queue_after_active" };
   }
   // A provider that can neither steer nor restart its turn takes the message after the turn.
@@ -221,6 +188,7 @@ export function unattendedSteerAllowed(
   projection: Pick<
     OrchestrationV2ThreadProjection,
     | "runs"
+    | "attempts"
     | "messages"
     | "providerTurns"
     | "providerThreads"
@@ -237,7 +205,7 @@ export function unattendedSteerAllowed(
   const turns = providerTurnCapabilities(projection, target);
   return (
     targetMessage !== undefined &&
-    !isNativeMaintenanceCommand(targetMessage) &&
+    !runIsMaintenance(target, projection) &&
     projection.providerTurns.some(
       (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
     ) &&

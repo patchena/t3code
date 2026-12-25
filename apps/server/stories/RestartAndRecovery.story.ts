@@ -389,4 +389,20 @@ describe("Regressions: Restart Continuation", () => {
       );
     },
   );
+
+  it.effect("continues goal work of a finished compaction's run after a restart", () => {
+    const t1 = Thread.ref("compact-restart");
+    return autoContinueStory(
+      Story.runningTurn(t1, "/goal A"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "/compact")),
+      Story.call(Provider.compactThread, { threadId: t1, text: "/compact" }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnContinued(t1)),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1),
+      Story.runs(t1, ["completed", "cancelled", "running"]),
+    );
+  });
 });

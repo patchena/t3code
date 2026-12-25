@@ -27,6 +27,20 @@ Sidebar thread rows with a status carry an inset frame in the status color, stro
 
 Code: `apps/web/src/components/sidebar/SidebarThreadRow.tsx` (`statusRing`).
 
+## Goal commands and skills during a turn
+
+- `/goal <text>`, `clear`, `pause`, and `resume` sent while a turn runs change only the goal. The turn, its subagents, and its background tasks keep running.
+- Codex applies them to the running turn when the command targets the same provider instance and conversation session and no older goal change waits. A new goal or `resume` also requires that the thread's permissions were not narrowed since the turn started.
+- Otherwise they wait at the head of the queue, behind goal changes sent earlier, so the last one sent wins. A goal change queued explicitly keeps its place in the queue.
+- A goal change at the head of the queue, or any waiting user message, ends the goal round at its next natural stop: the Stop hook on Claude, a goal pause on Codex and OpenCode. The goal continues after a user message. Held messages, `/compact`, `/logout`, and a bare `/goal` do not end the round.
+- When setting a new goal fails, Codex and OpenCode resume the previous goal if T3 Code had paused it for queued work; Codex also restores a goal it had already replaced.
+- Goal commands from scheduled tasks change the goal of a running turn only when a user sends them now, and do not end a goal round.
+- On Claude and Codex, skills mentioned in a goal or in a message steered into a running turn carry the path of their `SKILL.md`, only for messages the user wrote. OpenCode receives them as native skill references.
+- Skill mentions in attached context, quotes, guest text, attachment names, pull request watch fields, and question text or option labels written by an agent are neutralized before they reach the provider: link-style mentions on every provider, `$name` mentions only on providers whose session reports its skill names (Codex, Claude, OpenCode).
+- On web, desktop, and mobile, the goal's **Resume** and **Clear** stay usable while the agent works. A queued command that cannot join the turn shows **Move to front** instead of **Send now**.
+
+Code: `apps/server/src/orchestration-v2/Orchestrator.ts` (`goalAppliesDuringRun`), `apps/server/src/orchestration-v2/QueuedRunOrder.ts`, `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts`, `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`, `packages/provider-opencode/src/server/v2/adapter.ts`, `packages/provider-core/src/server/mcpSession.ts` (`goalPauseReason`), `packages/shared/src/conversationProviderThread.ts` (`goalCommandFitsRun`), `packages/shared/src/composerInlineTokens.ts` (`withoutSkillMentions`), `apps/server/src/provider/skillMentions.ts`, `packages/client-runtime/src/state/threadWorkflows.ts`. User docs: [composer.md](user/composer.md#goals).
+
 ## Telemetry disabled
 
 Product analytics, OpenTelemetry export (server and desktop), and relay client tracing are turned off unconditionally.

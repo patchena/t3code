@@ -5,7 +5,7 @@ import {
 } from "./chatAttachment.ts";
 import * as Schema from "effect/Schema";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { type RunAttemptId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const ProviderApprovalPolicy = Schema.Literals([
   "untrusted",
@@ -45,6 +45,38 @@ export const isRuntimeModeAbove = (mode: RuntimeMode, ceiling: RuntimeMode | und
 export const ProviderInteractionMode = Schema.Literals(["default", "plan"]);
 export type ProviderInteractionMode = typeof ProviderInteractionMode.Type;
 export const DEFAULT_PROVIDER_INTERACTION_MODE: ProviderInteractionMode = "default";
+
+const INTERACTION_MODE_RANK: Record<ProviderInteractionMode, number> = { plan: 0, default: 1 };
+
+export interface DispatchModes {
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+}
+
+export const exceededDispatchModeLimit = (
+  limit: DispatchModes,
+  modes: DispatchModes,
+): "runtime" | "interaction" | undefined =>
+  isRuntimeModeAbove(modes.runtimeMode, limit.runtimeMode)
+    ? "runtime"
+    : INTERACTION_MODE_RANK[modes.interactionMode] > INTERACTION_MODE_RANK[limit.interactionMode]
+      ? "interaction"
+      : undefined;
+
+const UNRECORDED_TURN_MODES: DispatchModes = {
+  runtimeMode: "full-access",
+  interactionMode: "default",
+};
+
+export const turnStartedModes = (
+  attempts: ReadonlyArray<{
+    readonly id: RunAttemptId;
+    readonly startedModes?: DispatchModes | undefined;
+  }>,
+  run: { readonly activeAttemptId: RunAttemptId | null } | undefined,
+): DispatchModes =>
+  attempts.find((attempt) => attempt.id === run?.activeAttemptId)?.startedModes ??
+  UNRECORDED_TURN_MODES;
 
 export const ProviderRequestKind = Schema.Literals([
   "command",

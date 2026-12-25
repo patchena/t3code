@@ -37,13 +37,13 @@ export interface StoryProviderConfig {
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
   readonly prefersMessageReferences?: boolean;
+  readonly skillNames?: ProviderAdapter.ProviderAdapterSessionRuntime["skillNames"];
   readonly backgroundTasksEndWithProcess?: true;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
   readonly idleTimeoutMs?: number;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
-  readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
   /** Sessions offer background compaction; the stub never expects it to be called. */
   readonly prepareCompaction?: true;
 }
@@ -101,7 +101,6 @@ export const make = (input: {
     planSelectionTransition:
       input.config.planSelectionTransition ??
       (() => Effect.succeed({ type: "apply_on_next_turn" })),
-    ...(input.config.needsOwnTurn === undefined ? {} : { needsOwnTurn: input.config.needsOwnTurn }),
     openSession: Effect.fn("Story.StubAdapter.openSession")(function* (session) {
       const base = { instanceId, driver };
       if (input.config.scriptOpenSession) {
@@ -182,6 +181,7 @@ export const make = (input: {
           capabilities,
         }),
         prefersMessageReferences: input.config.prefersMessageReferences === true,
+        ...(input.config.skillNames === undefined ? {} : { skillNames: input.config.skillNames }),
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         ...(input.config.backgroundTasksEndWithProcess === true
@@ -245,6 +245,7 @@ export const make = (input: {
             threadId: turn.threadId,
             runId: turn.runId,
             messageId: turn.message.messageId,
+            createdBy: turn.message.createdBy,
             text: turn.message.text,
             attachments: turn.message.attachments.map((attachment) => attachment.name),
             model: turn.modelSelection.model,

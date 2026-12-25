@@ -35,6 +35,7 @@ export function compactionBlocksSteering(input: {
   readonly compactCommandIsActive: boolean;
   readonly compactionRunning: boolean;
   readonly steersDuringCompaction: boolean;
+  readonly runHasCompletedTurn: boolean;
   readonly run: { readonly userMessageId: string } | undefined;
   readonly messages:
     | ReadonlyArray<{
@@ -47,7 +48,7 @@ export function compactionBlocksSteering(input: {
   if (input.compactCommandIsActive) return true;
   if (!input.compactionRunning) return false;
   if (!input.steersDuringCompaction) return true;
-  if (input.run === undefined) return false;
+  if (input.run === undefined || input.runHasCompletedTurn) return false;
   const message = input.messages?.find((message) => message.id === input.run?.userMessageId);
   return (
     (message?.attachments?.length ?? 0) === 0 &&

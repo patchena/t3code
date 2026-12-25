@@ -90,6 +90,34 @@ describe("provider attachment prompts", () => {
     }),
   );
 
+  it.effect("keeps attachment names and captured text from invoking an installed skill", () =>
+    Effect.gen(function* () {
+      const captured = ChatImageAttachment.make({
+        ...image,
+        name: "$deploy $HOME.png",
+        source: {
+          kind: "snap-shot",
+          capturedAt: "2026-08-24T11:00:00.000Z",
+          appName: "$deploy",
+          windowTitle: "run $deploy:",
+          accessibleText: "echo $HOME; $deploy-old; x$deploy",
+        },
+      });
+      const text = yield* providerMessageTextWithAttachmentPaths({
+        text: "Use $deploy.",
+        attachments: [captured],
+        resolveAttachmentPath: () => "/attachments/$deploy.png",
+      });
+      assert.isTrue(text.startsWith("Use $deploy."));
+      assert.include(
+        text,
+        '"$\u2060deploy $\u2060HOME.png" is saved at: /attachments/$deploy.png]',
+      );
+      assert.include(text, '"appName":"$\u2060deploy","windowTitle":"run $\u2060deploy:"');
+      assert.include(text, "echo $\u2060HOME; $\u2060deploy-old; x$\u2060deploy");
+    }),
+  );
+
   it.effect.each([PROVIDER_SEND_TURN_MAX_INPUT_CHARS])(
     "keeps every attachment path when the message uses %s characters",
     (length) =>

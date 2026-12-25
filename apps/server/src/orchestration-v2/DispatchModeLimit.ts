@@ -1,17 +1,12 @@
 import {
+  type DispatchModes,
   isRuntimeModeAbove,
   type OrchestrationV2DomainEvent,
-  type ProviderInteractionMode,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as Ref from "effect/Ref";
-
-export interface DispatchModes {
-  readonly runtimeMode: RuntimeMode;
-  readonly interactionMode: ProviderInteractionMode;
-}
 
 export interface DispatchModeRefusal extends DispatchModes {
   readonly threadId: ThreadId;
@@ -27,18 +22,6 @@ export const DispatchModeLimit = Context.Reference<DispatchModeLimitValue | unde
   "t3/orchestration-v2/DispatchModeLimit",
   { defaultValue: () => undefined },
 );
-
-const interactionModeRank: Record<ProviderInteractionMode, number> = { plan: 0, default: 1 };
-
-export const exceededDispatchModeLimit = (
-  limit: DispatchModes,
-  modes: DispatchModes,
-): "runtime" | "interaction" | undefined =>
-  isRuntimeModeAbove(modes.runtimeMode, limit.runtimeMode)
-    ? "runtime"
-    : interactionModeRank[modes.interactionMode] > interactionModeRank[limit.interactionMode]
-      ? "interaction"
-      : undefined;
 
 /** The administrator's `limits.maxRuntimeMode`, which applies to every caller, the user included. */
 export interface RuntimeModeCeiling {

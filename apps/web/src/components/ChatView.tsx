@@ -135,6 +135,7 @@ import {
   ProviderInteractionMode,
   resolveIdleCompaction,
   RuntimeMode,
+  runHasCompletedTurn,
 } from "@t3tools/contracts";
 import {
   canResumeThread,
@@ -1793,7 +1794,12 @@ export default function ChatView(props: ChatViewProps) {
       latestServerUserItem.text.trim().toLowerCase() === "/compact" &&
       latestServerUserItem.attachments.length === 0 &&
       latestServerUserItem.runId === activeActivityRun?.runId &&
-      !isLatestRunSettled(activeActivityRun, activeRuntime));
+      !isLatestRunSettled(activeActivityRun, activeRuntime) &&
+      !(
+        serverProjection &&
+        activeActivityRun &&
+        runHasCompletedTurn(activeActivityRun.runId, serverProjection)
+      ));
   const compactionSettled = serverCompactionRows.some(
     ({ item }) =>
       item.type === "compaction" &&
@@ -2960,6 +2966,9 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadKey,
     activeThreadShell,
     threadDriver: lockedProvider,
+    threadProviderEntry: providerInstanceEntries.find(
+      (entry) => entry.instanceId === activeThreadModelInstanceId,
+    ),
     activeLatestRun,
     limitRecoveryHoldsSnooze,
     activeProjectCwd,

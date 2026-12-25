@@ -37,6 +37,7 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  runHasCompletedTurn,
   type EnvironmentId,
   type ModelSelection,
   type RuntimeMode,
@@ -439,18 +440,24 @@ export function useThreadComposerState(input: {
     activeRunId === null ? null : selectedThreadDetailRef,
     selectCompaction,
   );
+  const activeRunHasCompletedTurn =
+    activeRunId !== null &&
+    selectedThreadProjection != null &&
+    runHasCompletedTurn(activeRunId, selectedThreadProjection.projection);
   const compactCommandIsActive =
     selectedThreadQueuedMessages.some(
       (message) =>
         message.messageId === dispatchingQueuedMessageId &&
         message.text.trim().toLowerCase() === "/compact" &&
         message.attachments.length === 0,
-    ) || runCompaction.commandActive;
+    ) ||
+    (runCompaction.commandActive && !activeRunHasCompletedTurn);
   const compactionRunning = runCompaction.running;
   const isCompacting = compactCommandIsActive || compactionRunning;
   const compactionBlocksSteer = compactionBlocksSteering({
     compactCommandIsActive,
     compactionRunning,
+    runHasCompletedTurn: activeRunHasCompletedTurn,
     steersDuringCompaction: threadSteersDuringCompaction(selectedThreadProjection?.projection),
     run: selectedThreadProjection?.projection.runs.find((run) => run.id === activeRunId),
     messages: selectedThreadMessages,
@@ -1100,11 +1107,12 @@ export function useThreadComposerState(input: {
       messageId,
       commandId: CommandId.make(metadata.commandId),
       text,
+      dispatchMode: "auto",
       restoreToDraft: false,
       attachments: [],
       modelSelection,
       runtimeMode: thread.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      interactionMode: thread.interactionMode,
       createdAt: metadata.createdAt,
     });
     return messageId;

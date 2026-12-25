@@ -186,6 +186,40 @@ export const ProviderEvents = {
       }),
     ),
 
+  /** The provider ends the turn while its run is still finishing. */
+  turnEnded: (threadId: ThreadId) =>
+    builder(
+      threadId,
+      "turn ended",
+      Effect.fnUntraced(function* (turn) {
+        return {
+          events: [providerTurn(turn, "completed", yield* DateTime.now)],
+          ingested: providerTurnIs(turn, "completed"),
+        };
+      }),
+    ),
+
+  /** The provider ends the turn but keeps its run going in another one, as a resumed goal does. */
+  turnContinued: (threadId: ThreadId) =>
+    builder(
+      threadId,
+      "turn continued",
+      Effect.fnUntraced(function* (turn) {
+        const next = {
+          ...turn,
+          providerTurnId: ProviderTurnId.make(`${turn.providerTurnId}:continued`),
+          ordinal: turn.ordinal + 1,
+        };
+        return {
+          events: [
+            providerTurn(turn, "completed", yield* DateTime.now),
+            providerTurn(next, "running", null),
+          ],
+          ingested: providerTurnIs(next, "running"),
+        };
+      }),
+    ),
+
   /** Running snapshots of one turn whose usage climbs from `from`, against a known compaction point. */
   usageTicks: (threadId: ThreadId, from: number, count: number, autoCompactThreshold: number) =>
     builder(threadId, `${count} usage ticks from ${from}`, (turn) =>

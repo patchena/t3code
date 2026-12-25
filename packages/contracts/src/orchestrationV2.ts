@@ -409,6 +409,7 @@ export const OrchestrationV2TurnCapabilities = Schema.Struct({
   activeSteeringAcceptsAttachments: Schema.optional(Schema.Boolean),
   // Only where a steer leaves a running automatic compaction intact; otherwise clients queue.
   activeSteeringDuringCompaction: Schema.optional(Schema.Boolean),
+  appliesGoalsDuringTurn: Schema.optional(Schema.Boolean),
   supportsSteeringByInterruptRestart: Schema.Boolean,
   supportsQueuedMessages: Schema.Boolean,
   terminalStatusQuality: Schema.Literals(["strong", "weak", "none"]),
@@ -831,6 +832,67 @@ export function parseGoalCommand(message: {
     default:
       return { type: "set", objective: argument };
   }
+}
+
+export const isGoalChange = (command: OrchestrationV2GoalCommand | null): boolean =>
+  command !== null && command.type !== "show";
+
+export function changesThreadGoal(
+  messages: ReadonlyArray<
+    Pick<OrchestrationV2ConversationMessage, "id" | "text" | "attachments" | "scheduledTaskId">
+  >,
+  run: Pick<OrchestrationV2Run, "userMessageId"> | undefined,
+): boolean {
+  const message = messages.find((candidate) => candidate.id === run?.userMessageId);
+  return (
+    message !== undefined &&
+    message.scheduledTaskId === undefined &&
+    isGoalChange(parseGoalCommand(message))
+  );
+}
+
+export const startsGoal = (command: OrchestrationV2GoalCommand | null): boolean =>
+  command?.type === "set" || command?.type === "resume";
+
+export const isMaintenanceCommand = (message: {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<unknown>;
+}): boolean =>
+  message.attachments.length === 0 &&
+  ["/compact", "/logout"].includes(message.text.trim().toLowerCase());
+
+export function runHasCompletedTurn(
+  runId: RunId,
+  projection: {
+    readonly attempts: ReadonlyArray<Pick<OrchestrationV2RunAttempt, "id" | "runId">>;
+    readonly providerTurns: ReadonlyArray<
+      Pick<OrchestrationV2ProviderTurn, "runAttemptId" | "status">
+    >;
+  },
+): boolean {
+  return projection.attempts.some(
+    (attempt) =>
+      attempt.runId === runId &&
+      projection.providerTurns.some(
+        (turn) => turn.runAttemptId === attempt.id && turn.status === "completed",
+      ),
+  );
+}
+
+export function runIsMaintenance(
+  run: Pick<OrchestrationV2Run, "id" | "userMessageId">,
+  projection: Parameters<typeof runHasCompletedTurn>[1] & {
+    readonly messages: ReadonlyArray<
+      Pick<OrchestrationV2ConversationMessage, "id" | "text" | "attachments">
+    >;
+  },
+): boolean {
+  const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+  return (
+    message !== undefined &&
+    isMaintenanceCommand(message) &&
+    !runHasCompletedTurn(run.id, projection)
+  );
 }
 
 /** Why T3 Code sent this `/compact` on its own, or undefined for one someone asked for. */
@@ -4092,6 +4154,12 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     text: Schema.String,
+    agentEditor: Schema.optional(
+      Schema.Struct({
+        senderThreadId: Schema.optional(ThreadId),
+        linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+      }),
+    ),
     // Replaces all attachments; absent preserves them for older clients editing text.
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
   }),

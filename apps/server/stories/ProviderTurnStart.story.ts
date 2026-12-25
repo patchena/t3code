@@ -39,6 +39,60 @@ describe("Spec: Provider turn startup", () => {
     },
   );
 
+  it.effect("starts and resends a queued message an agent rewrote as that agent's", () => {
+    const thread = Thread.ref("agent-rewrote-queued");
+    const rewritten = {
+      threadId: thread,
+      text: /agent-editor[\s\S]*Use \$deploy$/,
+      createdBy: "agent",
+    } as const;
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(Thread.queue(thread, "Original request")),
+      Story.when(
+        Thread.editQueued(thread, 0, {
+          text: "Use $deploy",
+          agentEditor: { senderThreadId: Thread.ref("agent-editor") },
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.call(Provider.startTurn, rewritten),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+
+      Story.when(Thread.continue(thread)),
+      Story.call(Provider.startTurn, rewritten),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.runs(thread, ["completed", "interrupted", "running"]),
+    );
+  });
+
+  it.effect("sends an agent's queued text a user rewrote as the user's", () => {
+    const thread = Thread.ref("user-rewrote-queued");
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(Thread.queue(thread, "Original request")),
+      Story.when(
+        Thread.editQueued(thread, 0, {
+          text: "Agent text",
+          agentEditor: { senderThreadId: Thread.ref("agent-editor") },
+        }),
+      ),
+      Story.when(Thread.editQueued(thread, 0, { text: "Use $deploy" })),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.call(Provider.startTurn, {
+        threadId: thread,
+        text: "Use $deploy",
+        createdBy: "user",
+      }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.runs(thread, ["completed", "running"]),
+    );
+  });
+
   it.effect("resends a message that failed on a missing workspace once the thread moves", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

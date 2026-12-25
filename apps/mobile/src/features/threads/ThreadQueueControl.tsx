@@ -327,14 +327,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <T>No messages waiting in this queue.</T>
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+      {queuedRuns.map((queued, index) => {
+        const { run, text, attachments, context, message, promotionBlocked, promotionMovesFirst } =
+          queued;
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
           canPromoteToSteer:
-            !workspaceMissing &&
-            (workflow?.canPromoteToSteer ?? false) &&
-            !queuedRuns[index]!.stopBlocksPromotion &&
-            (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
+            !workspaceMissing && (workflow?.canPromoteToSteer ?? false) && !promotionBlocked,
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
@@ -364,7 +363,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       ? [
                           {
                             id: "steer",
-                            title: gt`Send now`,
+                            title: promotionMovesFirst
+                              ? gt`Move this command to the front of the queue`
+                              : gt`Send now`,
                             attributes: { disabled: !controls.canSend },
                             image: "arrow.up",
                           },
@@ -444,7 +445,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={gt`Send now, queued message ${{ number: index + 1 }}`}
+                    accessibilityLabel={
+                      promotionMovesFirst
+                        ? gt`Move this command to the front of the queue`
+                        : gt`Send now, queued message ${{ number: index + 1 }}`
+                    }
                     disabled={!controls.canSend}
                     onPress={() => void act(run.id, "steer")}
                     className="shrink-0 justify-center self-stretch pl-4 active:opacity-70 disabled:opacity-40"
@@ -456,7 +461,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         tintColorClassName="accent-primary-foreground"
                       />
                       <Text className="font-t3-medium text-sm text-primary-foreground">
-                        <T>Send now</T>
+                        {promotionMovesFirst ? gt`Move to front` : gt`Send now`}
                       </Text>
                     </View>
                   </Pressable>

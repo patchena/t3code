@@ -26,16 +26,34 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     defaultModel: codexModel,
     providers: {
       codex: { driver: "codex" },
-      claude: { driver: "claudeAgent" },
+      claude: {
+        driver: "claudeAgent",
+        skillNames: () => Effect.succeed(new Set(["deploy"])),
+      },
     },
   });
   const { codex, claude } = story.providers;
 
   const daily = { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") };
 
-  const askToDelete = (t: ThreadId): ProviderEventBuilder => {
+  const askToDelete = (
+    t: ThreadId,
+    question = "Delete these?",
+    labels: ReadonlyArray<string> = [],
+  ): ProviderEventBuilder => {
     const request = Provider.userInputRequest(t, { id: "ask", responseMode: "message" });
-    const questions = [{ id: "q", header: "Clean up", question: "Delete these?", options: [] }];
+    const questions = [
+      {
+        id: "q",
+        header: "Clean up",
+        question,
+        options: labels.map((label, index) => ({
+          label,
+          description: label,
+          value: `option-${index}`,
+        })),
+      },
+    ];
     return {
       ...request,
       build: (turn, ctx) =>
@@ -75,6 +93,69 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       );
     },
   );
+
+  it.effect("sends an agent's answer as that agent's, with the question's skills inert", () => {
+    const t = Thread.ref("agent-answers");
+    return story(
+      Story.runningTurn(t, "plan the release"),
+      Story.emit(askToDelete(t, "Run $deploy?")),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(
+        Thread.respond(t, "ask", {
+          answers: { q: "Yes" },
+          createdBy: "agent",
+          creationSource: "mcp",
+          answeredBy: { threadId: Thread.ref("answerer") },
+        }),
+      ),
+      Story.call(codex.startTurn, {
+        threadId: t,
+        createdBy: "agent",
+        text: /answerer"[\s\S]*Run \$\u2060deploy\?\nYes$/,
+      }),
+      Story.succeed(codex.startTurn),
+    );
+  });
+
+  it.effect("keeps a skill named by a picked option from running, and its other text as is", () => {
+    const t = Thread.ref("answer-option-skill");
+    return Story.make({
+      name: "answer-option-skill",
+      providers: {
+        codex: { driver: "codex", skillNames: () => Effect.succeed(new Set(["deploy"])) },
+      },
+    })(
+      Story.runningTurn(t, "plan the release"),
+      Story.emit(askToDelete(t, "How?", ["$deploy to $HOME"])),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.respond(t, "ask", { answers: { q: "option-0" } })),
+      Story.turnStarts(t, /How\?\n\$\u2060deploy to \$HOME$/),
+    );
+  });
+
+  it.effect("delivers an agent's answer to a turn that also waits on a live question", () => {
+    const t = Thread.ref("agent-answers-beside-live");
+    const answer = { createdBy: "agent", creationSource: "mcp" } as const;
+    return story(
+      Story.runningTurn(t, "plan the release"),
+      Story.emit(askToDelete(t)),
+      Story.emit(Provider.userInputRequest(t, { id: "live" })),
+      Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" }, ...answer })),
+      Story.call(codex.steerTurn, { threadId: t, text: /Delete these\?\nYes$/ }),
+      Story.succeed(codex.steerTurn),
+      Story.when(Thread.respond(t, "live", { answers: { q: "Green" }, ...answer })),
+      Story.call(codex.respondToRuntimeRequest, { threadId: t, answers: { q: "Green" } }),
+      Story.succeed(codex.respondToRuntimeRequest),
+      Story.projection(t, ({ messages, runtimeRequests }) => {
+        const reply = messages.find(({ id }) => id === "async-answer:ask");
+        assert.equal(reply?.createdBy, "agent");
+        assert.deepEqual(
+          runtimeRequests.map(({ status }) => status),
+          ["resolved", "resolved"],
+        );
+      }),
+    );
+  });
 
   it.effect("[#63583] the answer to a scheduled run's question does not quote a later run", () => {
     const t = Thread.ref("scheduled-ask-rerun");
@@ -178,7 +259,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     const t1 = Thread.ref("round-trip-switch");
     return story(
       Story.runningTurn(t1, "investigate memory leak"),
-      Story.emit(Provider.assistantMessage(t1, "Found leak in cache.ts")),
+      Story.emit(Provider.assistantMessage(t1, "Found leak in cache.ts, use $deploy")),
       Story.emit(Provider.turnCompleted(t1)),
 
       // Switch Codex -> Claude: old Codex thread unloads, Claude receives the Codex handoff context.
@@ -186,7 +267,7 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.when(Thread.send(t1, "patch cache.ts")),
       Story.call(codex.unloadThread, { threadId: t1 }),
       Story.succeed(codex.unloadThread),
-      Story.turnStarts(t1, /Found leak in cache\.ts[\s\S]*patch cache\.ts/, {
+      Story.turnStarts(t1, /Found leak in cache\.ts, use \$\u2060deploy[\s\S]*patch cache\.ts/, {
         provider: claude,
         model: "claude-sonnet-4-6",
       }),

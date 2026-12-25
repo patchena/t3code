@@ -49,6 +49,7 @@ import {
   isUnusedClaudeCompaction,
 } from "./claudePreparedCompaction.ts";
 
+import { withoutSkillInstructions } from "@t3tools/shared/composerInlineTokens";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { pastedUrl } from "@t3tools/shared/oauthCallback";
@@ -219,6 +220,7 @@ import {
   planClaudeSkillDispatch,
   type ClaudeSkillTarget,
 } from "../../provider/Drivers/ClaudeSkillDispatch.ts";
+import { annotateSkillMentions, invokesSkills } from "../../provider/skillMentions.ts";
 import {
   claudeLaunchArgDirectories,
   claudeLaunchArgParseOptions,
@@ -3433,6 +3435,9 @@ function isClaudeGoalAcknowledgement(message: SDKMessage): boolean {
   return text.startsWith(CLAUDE_GOAL_SET_PREFIX) || text.startsWith("Goal cleared: ");
 }
 
+const withoutGoalSkillPaths = (text: string): string =>
+  CLAUDE_GOAL_ACTIVE.test(text.trim()) ? withoutSkillInstructions(text) : text;
+
 const providerGoalsEqual = Schema.toEquivalence(Schema.NullOr(OrchestrationV2ProviderGoal));
 
 function normalizeClaudeResultText(text: string): string {
@@ -3445,9 +3450,10 @@ function assistantTextFromSdkMessage(
   if (message.type !== "assistant") {
     return null;
   }
+  const text = textFromClaudeContent(message.message.content);
   return {
     nativeItemId: message.uuid,
-    text: textFromClaudeContent(message.message.content),
+    text: message.message.model === "<synthetic>" ? withoutGoalSkillPaths(text) : text,
   };
 }
 
@@ -3459,7 +3465,7 @@ function resultTextFromSdkMessage(
   }
   return {
     nativeItemId: message.uuid,
-    text: message.result,
+    text: withoutGoalSkillPaths(message.result),
   };
 }
 
@@ -3703,30 +3709,32 @@ export function makeClaudeUserMessage(input: {
   readonly priority?: SDKUserMessage["priority"];
   readonly skills?: ReadonlyMap<string, ClaudeSkillTarget>;
   readonly skillMentionsFrom?: number;
+  readonly userInvokesSkills?: boolean;
   readonly uuid?: SDKUserMessage["uuid"];
 }): SDKUserMessage {
   // Claude expands a skill only when `/name` starts the last text block.
   // Keep the whole request before that block; see ClaudeSkillDispatch.
-  const dispatch =
-    input.skills === undefined
-      ? undefined
-      : planClaudeSkillDispatch(input.text, input.skills, input.skillMentionsFrom);
   // Claude runs `/goal` only when it opens the prompt, so a goal stays one block.
   const isGoalCommand = parseGoalCommand({ text: input.text }) !== null;
+  const dispatch =
+    isGoalCommand || input.skills === undefined
+      ? undefined
+      : planClaudeSkillDispatch(input.text, input.skills, {
+          mentionsFrom: input.skillMentionsFrom,
+          userInvoked: input.userInvokesSkills,
+        });
   return {
     type: "user",
     message: {
       role: "user",
-      content: isGoalCommand
-        ? (dispatch?.leadingText ?? input.text)
-        : dispatch
-          ? [
-              ...(dispatch.leadingText === undefined
-                ? []
-                : [{ type: "text" as const, text: dispatch.leadingText }]),
-              { type: "text" as const, text: dispatch.commandText },
-            ]
-          : input.text,
+      content: dispatch
+        ? [
+            ...(dispatch.leadingText === undefined
+              ? []
+              : [{ type: "text" as const, text: dispatch.leadingText }]),
+            { type: "text" as const, text: dispatch.commandText },
+          ]
+        : input.text,
     },
     parent_tool_use_id: null,
     ...(input.priority === undefined ? {} : { priority: input.priority }),
@@ -3972,6 +3980,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
   readonly skills?: ReadonlyMap<string, ClaudeSkillTarget>;
   readonly skillMentionsFrom?: number;
+  readonly userInvokesSkills?: boolean;
 }) {
   if (input.attachments.length === 0) {
     const message = makeClaudeUserMessage({
@@ -3980,6 +3989,9 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
       ...(input.skillMentionsFrom === undefined
         ? {}
         : { skillMentionsFrom: input.skillMentionsFrom }),
+      ...(input.userInvokesSkills === undefined
+        ? {}
+        : { userInvokesSkills: input.userInvokesSkills }),
       ...(input.priority === undefined ? {} : { priority: input.priority }),
       ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
     });
@@ -4003,7 +4015,10 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   const dispatch =
     input.skills === undefined
       ? undefined
-      : planClaudeSkillDispatch(textWithAttachmentPaths, input.skills, input.skillMentionsFrom);
+      : planClaudeSkillDispatch(textWithAttachmentPaths, input.skills, {
+          mentionsFrom: input.skillMentionsFrom,
+          userInvoked: input.userInvokesSkills,
+        });
   const content: Array<ClaudeUserContentBlock> = [];
   // Base64 adds a third to the payload. Leave room below Anthropic's 32 MB
   // request limit for text, instructions, and SDK framing. The SDK does not
@@ -7128,11 +7143,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
-  // The skills each running turn loaded at its start, so promotion can check a message without disk I/O.
-  const runningTurnSkills = new Map<
-    string,
-    { readonly providerTurnId: string; readonly skills: ReadonlyMap<string, ClaudeSkillTarget> }
-  >();
 
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
@@ -7142,20 +7152,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }),
     planSelectionTransition: Effect.fn("ClaudeAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
-    }),
-    // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
-    // so a steer naming one would sit unread until the running turn ends.
-    needsOwnTurn: Effect.fn("ClaudeAdapter.needsOwnTurn")(function ({
-      text,
-      providerThreadId,
-    }: {
-      readonly text: string;
-      readonly providerThreadId: string;
-    }) {
-      const skills = runningTurnSkills.get(providerThreadId)?.skills;
-      return Effect.succeed(
-        skills !== undefined && planClaudeSkillDispatch(text, skills) !== undefined,
-      );
     }),
     openSession: Effect.fn("ClaudeAdapter.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterOpenSessionInput) {
@@ -12073,12 +12069,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             current?.providerTurnId === input.context.providerTurnId ? null : current,
           );
           yield* Deferred.succeed(input.context.canPrepareCompaction, input.status === "completed");
-          const providerThreadId = input.context.input.providerThread.id;
-          if (
-            runningTurnSkills.get(providerThreadId)?.providerTurnId === input.context.providerTurnId
-          ) {
-            runningTurnSkills.delete(providerThreadId);
-          }
           const live = yield* Ref.get(queryContext);
           const pendingSelection = live?.pendingSelection;
           if (
@@ -16117,8 +16107,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   }
                 }
                 if (goalsByNativeThread.get(activeNativeThreadId)?.status !== "active") return {};
-                const pendingWake = (yield* mcpSessions.read(turnInput.threadId))?.hasPendingWake;
-                return pendingWake !== undefined && (yield* pendingWake) ? { continue: false } : {};
+                const reason = yield* McpProviderSession.goalPauseReason(
+                  yield* mcpSessions.read(turnInput.threadId),
+                );
+                return reason === undefined ? {} : { continue: false };
               }),
             );
           const mcpOverrides = claudeMcpQueryOverrides({
@@ -16849,18 +16841,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 appliedSessionTitles.set(nativeThreadId, recordedTitle);
               }
             }
-            // Plain prompts can launch Claude while skill discovery runs; promotion still needs the
-            // installed names cached before the turn begins accepting steers.
-            const loadTurnSkills = userInvocableSkills(turnInput.runtimePolicy.cwd).pipe(
-              Effect.tap((loaded) =>
-                Effect.sync(() => {
-                  runningTurnSkills.set(turnInput.providerThread.id, {
-                    providerTurnId,
-                    skills: loaded,
-                  });
-                }),
-              ),
-            );
             const needsSkillsBeforeMessage =
               promptUuid !== null &&
               !turnInput.resume &&
@@ -16868,7 +16848,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 hasClaudeSkillMention(turnInput.message.text));
             const [skills, queryPolicy] = yield* Effect.all(
               [
-                needsSkillsBeforeMessage ? loadTurnSkills : Effect.undefined,
+                needsSkillsBeforeMessage
+                  ? userInvocableSkills(turnInput.runtimePolicy.cwd)
+                  : Effect.undefined,
                 queryPolicyForTurn(turnInput),
               ],
               { concurrency: "unbounded" },
@@ -16877,8 +16859,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               pdfBudgets.get(nativeThreadId)!,
               persistAttachmentBudget(nativeThreadId),
             );
+            const userInvokesSkills = invokesSkills(turnInput.message);
+            const messageText =
+              skills !== undefined &&
+              userInvokesSkills &&
+              parseGoalCommand(turnInput.message) !== null
+                ? annotateSkillMentions(turnInput.message.text, skills)
+                : turnInput.message.text;
             const promptText = applyClaudePromptEffortPrefix(
-              turnInput.message.text,
+              messageText,
               compileClaudeModelSelection(turnInput.modelSelection, turnCatalog).promptEffort,
             );
             const appContext = turnInput.appContext ?? [];
@@ -16912,7 +16901,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       attachmentsDir,
                       fileSystem,
                       pdfReservation,
-                      ...(skills === undefined ? {} : { skills }),
+                      ...(skills === undefined ? {} : { skills, userInvokesSkills }),
                       uuid: promptUuid,
                     }).pipe(
                       Effect.map((message) => {
@@ -16927,13 +16916,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                       Effect.provideService(Path.Path, path),
                     );
-            const [querySession] = yield* Effect.all(
-              [
-                openQuery(turnInput, nativeThreadId, queryPolicy),
-                promptUuid !== null && !needsSkillsBeforeMessage ? loadTurnSkills : Effect.void,
-              ],
-              { concurrency: "unbounded" },
-            );
+            const querySession = yield* openQuery(turnInput, nativeThreadId, queryPolicy);
             yield* applySessionTitle(
               querySession.query,
               querySession.nativeThreadId,
@@ -17452,18 +17435,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 detail: `Claude provider turn ${turnInput.providerTurnId} is not the active turn.`,
               });
             }
-            // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
-            // so a steer naming one would sit unread until this turn ends. Declining runs it next.
-            if (hasClaudeSkillMention(turnInput.message.text)) {
-              const skills = yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd);
-              if (planClaudeSkillDispatch(turnInput.message.text, skills) !== undefined) {
-                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
-                  driver: CLAUDE_PROVIDER,
-                  providerThreadId: turnInput.providerThread.id,
-                  providerTurnId: turnInput.providerTurnId,
-                });
-              }
-            }
+            const steerText = invokesSkills(turnInput.message)
+              ? annotateSkillMentions(
+                  turnInput.message.text,
+                  yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd),
+                )
+              : turnInput.message.text;
             // Claude echoes this uuid once it accepts the steer.
             const steerUuid = yield* random.uuidV4().pipe(
               Effect.filterOrFail(isClaudePromptUuid),
@@ -17502,7 +17479,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ? steerSelection
                 : undefined;
             const promptText = applyClaudePromptEffortPrefix(
-              turnInput.message.text,
+              steerText,
               (
                 liveSteerSelection ??
                 compileClaudeModelSelection(
@@ -17613,15 +17590,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           (effect, turnInput) =>
             effect.pipe(
               Effect.scoped,
-              Effect.mapError((cause) =>
-                cause._tag === "ProviderAdapterSteerDeclinedError"
-                  ? cause
-                  : new ProviderAdapter.ProviderAdapterSteerRunError({
-                      driver: CLAUDE_PROVIDER,
-                      providerThreadId: turnInput.providerThread.id,
-                      providerTurnId: turnInput.providerTurnId,
-                      cause,
-                    }),
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterSteerRunError({
+                    driver: CLAUDE_PROVIDER,
+                    providerThreadId: turnInput.providerThread.id,
+                    providerTurnId: turnInput.providerTurnId,
+                    cause,
+                  }),
               ),
             ),
         );
@@ -18421,6 +18397,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             ),
           reportsSteerAcceptance: true,
+          skillNames: (cwd) =>
+            Effect.map(userInvocableSkills(cwd), (skills) => new Set(skills.keys())),
           steerTurn,
           mcpApps: {
             listTools: Effect.fn("ClaudeAdapter.listMcpTools")(function* ({

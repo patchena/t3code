@@ -286,6 +286,8 @@ interface ThreadState {
   goalRevision: number;
   goalFresh: boolean;
   goalRefreshing: boolean;
+  goalPausing: boolean;
+  goalPauseReason: "wake" | "change" | undefined;
   active: ActiveTurn | undefined;
   model: ModelRef | undefined;
   /** Locally ended but possibly live; consume its next execution end without settling a new turn. */
@@ -991,6 +993,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const strays = new Map<string, ThreadState>();
     const busy = new Set<string>();
     const commandStarts = new Map<string, Deferred.Deferred<void>>();
+    const forgetCommandStart = (sessionId: string, commandStart: Deferred.Deferred<void>) =>
+      Effect.sync(() => {
+        if (commandStarts.get(sessionId) === commandStart) commandStarts.delete(sessionId);
+      });
     const pending = new Map<RuntimeRequestId, PendingRequest>();
     const lock = yield* Semaphore.make(1);
     const clearing = new Map<string, Deferred.Deferred<void>>();
@@ -1048,6 +1054,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       goalRevision: 0,
       goalFresh: false,
       goalRefreshing: false,
+      goalPausing: false,
+      goalPauseReason: providerThread.goal?.resumeOnWake === true ? "wake" : undefined,
       active: undefined,
       model: undefined,
       unsettled: false,
@@ -1208,6 +1216,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.goalRevision += 1;
       state.goalFresh = true;
       state.goalRefreshing = false;
+      if (goal === null || goal.status === "complete") state.goalPauseReason = undefined;
       state.providerThread = {
         ...state.providerThread,
         goal:
@@ -1216,6 +1225,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : {
                 objective: goal.objective,
                 status: goal.status,
+                ...(goal.status === "paused" && state.goalPauseReason === "wake"
+                  ? { resumeOnWake: true as const }
+                  : {}),
                 checks: goal.rounds,
                 ...(goal.reason === undefined ? {} : { lastCheck: goal.reason }),
               },
@@ -2661,6 +2673,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const promptDropped = terminal.status === "interrupted" && turn.unsent;
       state.active = undefined;
+      if (terminal.status === "interrupted" && state.goalPauseReason !== undefined) {
+        state.goalPauseReason = undefined;
+        if (state.providerThread.goal) {
+          const { resumeOnWake: _, ...goal } = state.providerThread.goal;
+          state.providerThread = { ...state.providerThread, goal };
+        }
+      }
       for (const inboxID of turn.steers.keys()) state.strandedSteers.add(inboxID);
       for (const entry of pending.values()) {
         const background = callsAbove(entry.sessionId).some((call) => call.background);
@@ -3331,6 +3350,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (stepWindow === undefined) {
             yield* startModelRefresh(directoryOf(turn.input.runtimePolicy.cwd));
           }
+          if (
+            event.type === "session.step.ended" &&
+            event.data.finish !== "tool-calls" &&
+            turn === state.active &&
+            goalHoldsTurn(state)
+          ) {
+            yield* pauseGoal(state, turn.input.threadId).pipe(
+              Effect.andThen(
+                lock.withPermit(
+                  Effect.suspend(() =>
+                    state.active === turn ? endIfSettled(state, turn) : Effect.void,
+                  ),
+                ),
+              ),
+              Effect.forkIn(sessionScope),
+            );
+          }
           // A long turn, like a subagent's only one, would otherwise show no context usage until it ends.
           return yield* emitProviderTurn(turn, {
             ...turn.providerTurn,
@@ -3644,8 +3680,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         turn.heldEnd = end;
         // OpenCode can pause a goal without telling this server, such as another process's
         // restart sweep, so confirm the goal is still active before waiting on it.
-        if (goalHoldsTurn(state) && !state.goalRefreshing) yield* refreshGoal(state);
+        if (goalHoldsTurn(state) && !state.goalRefreshing) {
+          yield* refreshGoal(state, pauseGoal(state, turn.input.threadId));
+        }
         return;
+      }
+      if (
+        end.status === "completed" &&
+        supportsNativeGoals() &&
+        state.goalPauseReason === "wake" &&
+        state.providerThread.goal?.status === "paused"
+      ) {
+        turn.heldEnd = end;
+        return yield* refreshGoal(state, resumeGoal(state, turn));
       }
       yield* finishTurn(state, end);
     });
@@ -3655,15 +3702,95 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ? finishTurn(state, turn.heldEnd)
         : Effect.void;
 
+    const pauseGoal = Effect.fnUntraced(function* (state: ThreadState, threadId: ThreadId) {
+      if (state.goalPausing) return;
+      state.goalPausing = true;
+      yield* Effect.gen(function* () {
+        const reason = yield* McpProviderSession.goalPauseReason(yield* mcpSessions.read(threadId));
+        if (reason === undefined) return;
+        state.goalPauseReason = reason === "goal-change" ? "change" : "wake";
+        yield* client.session
+          .command({ sessionID: Session.ID.make(state.sessionId), name: "goal", text: "pause" })
+          .pipe(
+            Effect.timeout(INVENTORY_TIMEOUT),
+            Effect.catch((cause) => {
+              const rejected = cause._tag === "CommandExecutionError";
+              if (rejected) state.goalPauseReason = undefined;
+              return Effect.logWarning("Could not pause the OpenCode goal for queued work.", {
+                cause,
+              }).pipe(
+                Effect.andThen(readGoal(state).pipe(Effect.timeout(INVENTORY_TIMEOUT))),
+                Effect.ignore({ log: true }),
+                Effect.andThen(
+                  Effect.sync(() => {
+                    if (!rejected && state.providerThread.goal?.status !== "paused") {
+                      state.goalPauseReason = undefined;
+                    }
+                  }),
+                ),
+              );
+            }),
+          );
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            state.goalPausing = false;
+          }),
+        ),
+      );
+    });
+
+    const resumeGoal = Effect.fnUntraced(function* (state: ThreadState, turn: ActiveTurn) {
+      const sessionID = Session.ID.make(state.sessionId);
+      const mayResume = yield* McpProviderSession.goalMayResume(
+        yield* mcpSessions.read(turn.input.threadId),
+      );
+      if (!mayResume || state.active !== turn || turn.interrupted) return;
+      state.goalPauseReason = undefined;
+      const commandStart = yield* Deferred.make<void>();
+      commandStarts.set(state.sessionId, commandStart);
+      const reply = yield* client.session.command({ sessionID, name: "goal", text: "resume" }).pipe(
+        Effect.catch((cause) => {
+          if (!turn.interrupted && !Deferred.isDoneUnsafe(commandStart)) {
+            state.goalPauseReason = "wake";
+          }
+          return Effect.logWarning("Could not resume the OpenCode goal.", { cause });
+        }),
+        Effect.ensuring(forgetCommandStart(state.sessionId, commandStart)),
+        Effect.forkIn(sessionScope),
+      );
+      yield* Effect.raceFirst(Fiber.join(reply), Deferred.await(commandStart));
+      if (!turn.interrupted) return;
+      const stopped =
+        state.active === undefined || state.active === turn
+          ? yield* client.session.interrupt({ sessionID }).pipe(
+              Effect.timeout(INTERRUPT_TIMEOUT),
+              Effect.map(({ interrupted }) => interrupted),
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not stop the resumed OpenCode goal.", { cause }).pipe(
+                  Effect.as(false),
+                ),
+              ),
+            )
+          : false;
+      if (stopped) return;
+      yield* client.session
+        .command({ sessionID, name: "goal", text: "pause" })
+        .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore({ log: true }));
+    });
+
     // Holds a goal turn until OpenCode's goal is read again; a failed read releases it.
-    const refreshGoal = Effect.fnUntraced(function* (state: ThreadState) {
+    const refreshGoal = Effect.fnUntraced(function* (
+      state: ThreadState,
+      before: Effect.Effect<unknown> = Effect.void,
+    ) {
       state.goalFresh = false;
       state.goalRefreshing = true;
       state.goalRevision += 1;
       const revision = state.goalRevision;
       yield* Effect.forkIn(
-        readGoal(state).pipe(
-          Effect.timeout(INVENTORY_TIMEOUT),
+        before.pipe(
+          Effect.andThen(readGoal(state).pipe(Effect.timeout(INVENTORY_TIMEOUT))),
           Effect.catch(() =>
             Effect.logWarning("Could not refresh OpenCode goal state.").pipe(Effect.as(false)),
           ),
@@ -5305,12 +5432,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* stopStrays(state);
     });
 
-    const listSkills = (location: { readonly directory: string }) =>
+    const readSkillNames = (location: { readonly directory: string }) =>
       client.skill.list({ location }).pipe(
         Effect.timeout(INVENTORY_TIMEOUT),
         Effect.map((list) => new Set<string>(list.data.map((skill) => skill.id))),
-        Effect.orElseSucceed(() => new Set<string>()),
       );
+    const listSkills = (location: { readonly directory: string }) =>
+      readSkillNames(location).pipe(Effect.orElseSucceed(() => new Set<string>()));
 
     // A directory OpenCode is still scanning lists none or some of its skills.
     // OpenCode 2.2.5 answers its model list only once the scan has ended (observed, not documented).
@@ -5327,6 +5455,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       return mentions.filter((name) => known.has(name));
     });
+
+    const skillFields = (skills: ReadonlyArray<string>) =>
+      skills.length === 0 ? {} : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) };
 
     const submit = Effect.fnUntraced(function* (
       sessionId: string,
@@ -5352,11 +5483,28 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (goalCommand?.type === "show") {
         if (!sending()) return;
         yield* readGoal(state);
-        return yield* finishControl;
+        if (state.goalPauseReason !== "wake") return yield* finishControl;
+        return yield* lock.withPermit(
+          Effect.suspend(() =>
+            state.active === turn
+              ? endExecution(state, turn, { status: "completed" })
+              : Effect.void,
+          ),
+        );
       }
       if (bare && text === "/compact") {
         if (!sending()) return;
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
+      }
+      const { createdBy, scheduledTaskId } = turnInput.message;
+      const fromUser = createdBy === "user" && scheduledTaskId === undefined;
+      if (
+        goalCommand === null &&
+        fromUser &&
+        turnInput.resume !== true &&
+        state.goalPauseReason === "change"
+      ) {
+        state.goalPauseReason = undefined;
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
       const command = bare ? commandOf(text) : undefined;
@@ -5367,6 +5515,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.orElseSucceed(() => []),
         );
         if (commands.some((entry) => entry.name === command.name)) {
+          const skills =
+            goalCommand?.type === "set" && fromUser ? yield* skillsMentioned(location, text) : [];
           // session.command neither accepts nor returns our ID; record the preceding history boundary.
           const newest = yield* client.message.list({ sessionID, order: "desc", limit: 1 });
           const before = newest.data[0]?.id ?? null;
@@ -5379,6 +5529,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             };
           }
           if (goalCommand?.type === "pause" || goalCommand?.type === "clear") {
+            state.goalPauseReason = undefined;
             // OpenCode rejects pausing or clearing a missing goal; Codex treats that as a no-op.
             yield* client.session.command({ sessionID, ...command }).pipe(
               Effect.catchIf(
@@ -5386,33 +5537,38 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   error._tag === "CommandExecutionError" && error.message === "No goal is set.",
                 () => Effect.void,
               ),
+              Effect.catchIf(
+                (error) =>
+                  error._tag === "CommandExecutionError" &&
+                  error.message === "No active goal to pause.",
+                () => readGoal(state),
+              ),
             );
             return yield* finishControl;
           }
           // The reply waits for the whole execution, which may wait on a question this turn must answer.
           const commandStart = yield* Deferred.make<void>();
           commandStarts.set(sessionId, commandStart);
-          const reply = yield* client.session.command({ sessionID, ...command }).pipe(
-            Effect.tapCause((cause) =>
-              Deferred.isDoneUnsafe(commandStart)
-                ? Effect.logWarning("OpenCode command failed after it started.", cause)
-                : Effect.void,
-            ),
-            Effect.exit,
-            Effect.ensuring(
-              Effect.sync(() => {
-                if (commandStarts.get(sessionId) === commandStart) commandStarts.delete(sessionId);
-              }),
-            ),
-            Effect.forkIn(sessionScope),
-          );
+          const reply = yield* client.session
+            .command({ sessionID, ...command, ...skillFields(skills) })
+            .pipe(
+              Effect.tapCause((cause) =>
+                Deferred.isDoneUnsafe(commandStart)
+                  ? Effect.logWarning("OpenCode command failed after it started.", cause)
+                  : Effect.void,
+              ),
+              Effect.exit,
+              Effect.ensuring(forgetCommandStart(sessionId, commandStart)),
+              Effect.forkIn(sessionScope),
+            );
           const replied = yield* Effect.raceFirst(
             Fiber.join(reply).pipe(Effect.asSome),
             Deferred.await(commandStart).pipe(Effect.as(Option.none())),
           );
           // Once started, the execution's events own the turn.
+          if (Option.isSome(replied)) yield* replied.value;
+          if (goalCommand !== null) state.goalPauseReason = undefined;
           if (Option.isNone(replied)) return;
-          yield* replied.value;
           // A command that never prompts the model starts no execution, so no event ends its turn.
           const idle = () => state.active === turn && !busy.has(sessionId);
           if (!idle()) return;
@@ -5487,12 +5643,54 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           id,
           text: messageText,
           ...(files.length === 0 ? {} : { files }),
-          ...(skills.length === 0
-            ? {}
-            : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
+          ...skillFields(skills),
         })
         .pipe(Effect.asVoid);
     });
+
+    const submitTurn = (
+      sessionId: string,
+      turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+      state: ThreadState,
+      turn: ActiveTurn,
+    ) =>
+      submit(sessionId, turnInput, state, turn).pipe(
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            const previous = state.providerThread.goal;
+            if (
+              cause._tag === "SessionNotFoundError" ||
+              state.goalPauseReason === undefined ||
+              previous?.status !== "paused" ||
+              parseGoalCommand(turnInput.message)?.type !== "set" ||
+              state.active !== turn ||
+              turn.interrupted
+            ) {
+              return yield* cause;
+            }
+            const nativeId = `goal-command:${turnPromptId(sessionId, turnInput.attemptId)}`;
+            const now = yield* DateTime.now;
+            yield* emit({
+              type: "turn_item.updated",
+              driver,
+              turnItem: {
+                ...itemBase(state, turn, nativeId, "completed", now, now, now),
+                nodeId: null,
+                type: "system_notice",
+                title: "Goal command failed",
+                message: `${cause.message} T3 Code is resuming the previous goal: ${previous.objective}`,
+                level: "warning",
+              },
+            });
+            yield* submit(
+              sessionId,
+              { ...turnInput, message: { ...turnInput.message, text: "/goal resume" } },
+              state,
+              turn,
+            );
+          }),
+        ),
+      );
 
     const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
       instanceId,
@@ -5644,6 +5842,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ),
           ),
       ),
+      skillNames: (cwd) =>
+        readModels(directoryOf(cwd)).pipe(
+          Effect.andThen(readSkillNames({ directory: directoryOf(cwd) })),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read OpenCode skills.", { cause }).pipe(
+              Effect.as(undefined),
+            ),
+          ),
+        ),
       compactThread: (turnInput) =>
         runtime.startTurn({ ...turnInput, message: { ...turnInput.message, text: "/compact" } }),
       resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
@@ -5761,7 +5968,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
           if (started === undefined) return;
           const { state, sessionId, turn } = started;
-          yield* submit(sessionId, turnInput, state, turn).pipe(
+          yield* submitTurn(sessionId, turnInput, state, turn).pipe(
             // Forget externally deleted sessions so the next turn recreates them with handoff.
             Effect.catchTags({
               SessionNotFoundError: () =>
@@ -5896,9 +6103,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               id: inboxID,
               text: messageText,
               ...(files.length === 0 ? {} : { files }),
-              ...(skills.length === 0
-                ? {}
-                : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
+              ...skillFields(skills),
               delivery: "steer",
             })
             .pipe(

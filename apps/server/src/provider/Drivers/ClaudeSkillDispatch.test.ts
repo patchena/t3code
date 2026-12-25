@@ -47,17 +47,16 @@ describe("planClaudeSkillDispatch", () => {
     );
   });
 
-  it("bounds notes for repeated user-only skills and leaves the native dispatch unannotated", () => {
+  it("notes user-only skills once, only when the user invoked them, and leaves the native dispatch unannotated", () => {
     const skills = new Map([
       ["interrogate", { path: skillPath("interrogate"), userInvocationOnly: true }],
       ["implement", { path: skillPath("implement"), userInvocationOnly: true }],
     ]);
-    expect(
-      planClaudeSkillDispatch(
-        "$interrogate then $interrogate then $implement and $implement the fixes",
-        skills,
-      ),
-    ).toEqual({
+    const prompt = "$interrogate then $interrogate then $implement and $implement the fixes";
+    expect(planClaudeSkillDispatch(prompt, skills)?.leadingText).toBe(
+      "/interrogate then /interrogate then /implement and /implement the fixes",
+    );
+    expect(planClaudeSkillDispatch(prompt, skills, { userInvoked: true })).toEqual({
       leadingText: `/interrogate [The user invoked this skill. Follow the instructions at: ${skillPath("interrogate")}] then /interrogate then /implement and /implement the fixes`,
       commandText: "/implement the fixes",
     });

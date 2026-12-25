@@ -11,6 +11,7 @@ import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
+import { withoutMentions } from "../scheduledTasks/webhookTemplate.ts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -459,7 +460,10 @@ const approvalBatch = (checks: ReadonlyArray<PullRequestCheck>) => ({
   total: checks.length,
   lines: checks
     .slice(0, LISTED_ITEMS)
-    .map((check) => `  - ${check.name}${check.url ? ` ${check.url}` : ""}`),
+    .map(
+      (check) =>
+        `  - ${withoutMentions(check.name)}${check.url ? ` ${withoutMentions(check.url)}` : ""}`,
+    ),
 });
 
 const approvalLines = (
@@ -472,7 +476,7 @@ const approvalLines = (
 ];
 
 const failedCheckLine = (check: PullRequestCheck) =>
-  `  - ${check.name}${check.status === "failure" ? "" : ` (${check.status})`}${check.url ? ` ${check.url}` : ""}`;
+  `  - ${withoutMentions(check.name)}${check.status === "failure" ? "" : ` (${check.status})`}${check.url ? ` ${withoutMentions(check.url)}` : ""}`;
 
 function changeLines(
   change: PullRequestWatchChange,
@@ -496,8 +500,8 @@ function changeLines(
       return [
         `- ${change.remarks.length} new ${change.remarks.length === 1 ? "comment" : "comments"}:`,
         ...listed(change.remarks, (remark) => {
-          const where = remark.path === null ? "" : ` on ${remark.path}`;
-          const body = snippet(remark.body);
+          const where = remark.path === null ? "" : ` on ${withoutMentions(remark.path)}`;
+          const body = withoutMentions(snippet(remark.body));
           const verdict = remark.reviewState ?? "reviewed";
           const said =
             body.length > 0
@@ -513,12 +517,12 @@ function changeLines(
         `- No checks have reported${context.commit} after ${change.minutes} minutes. None may be configured to run on this change.`,
       ];
     case "needs-rebase":
-      return [`- The branch requires a rebase onto ${context.baseBranch}.`];
+      return [`- The branch requires a rebase onto ${withoutMentions(context.baseBranch)}.`];
     case "conflicting":
-      return [`- The branch now conflicts with ${context.baseBranch}.`];
+      return [`- The branch now conflicts with ${withoutMentions(context.baseBranch)}.`];
     case "merge-queue-removed":
       return [
-        `- It was removed from the merge queue without merging${change.reason === null ? "" : `: ${change.reason}`}.`,
+        `- It was removed from the merge queue without merging${change.reason === null ? "" : `: ${withoutMentions(change.reason)}`}.`,
       ];
   }
 }
@@ -581,7 +585,7 @@ export function pullRequestWatchEndMessage(input: {
   const merged = detail.state === "merged";
   const how = merged
     ? [
-        `was merged into ${detail.baseBranch}`,
+        `was merged into ${withoutMentions(detail.baseBranch)}`,
         detail.mergedBy ? ` by ${detail.mergedBy.login}` : "",
         detail.mergeCommitSha ? ` as ${detail.mergeCommitSha.slice(0, 7)}` : "",
       ].join("")

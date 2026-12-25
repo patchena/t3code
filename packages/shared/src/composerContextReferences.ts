@@ -536,9 +536,11 @@ function formatEnvelopeEntry(
 export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
+  quote?: (text: string) => string;
 }): string {
+  const quote = input.quote ?? String;
   const occurrences = collectComposerContextReferences(input.text);
-  if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
+  if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text, quote);
   const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
   for (const record of input.records) {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
@@ -548,15 +550,17 @@ export function projectComposerContextForProvider(input: {
   const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
     !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
   const body = expandAssistantCitationsForProvider(
-    replaceComposerContextReferences(input.text, (occurrence) =>
-      isExample(occurrence)
-        ? occurrence.source
-        : formatComposerContextProviderMarker(
-            recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
-            occurrence.label,
-            occurrence.contextId,
-          ),
-    ),
+    replaceComposerContextReferences(input.text, (occurrence) => {
+      if (isExample(occurrence)) return occurrence.source;
+      const record = recordsById.get(occurrence.contextId);
+      const marker = formatComposerContextProviderMarker(
+        record?.kind ?? occurrence.kind,
+        occurrence.label,
+        occurrence.contextId,
+      );
+      return record?.kind === "skill" ? marker : quote(marker);
+    }),
+    quote,
   );
   const seen = new Set<ComposerContextId>();
   const entries: string[] = [];
@@ -572,7 +576,7 @@ export function projectComposerContextForProvider(input: {
     entries.push(entry);
   }
   if (entries.length === 0) return body;
-  return `${body}\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n${entries.join("\n")}\n</${CONTEXT_ENVELOPE_TAG}>`;
+  return `${body}\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n${quote(entries.join("\n"))}\n</${CONTEXT_ENVELOPE_TAG}>`;
 }
 
 const ENVELOPE_CLOSE = `</${CONTEXT_ENVELOPE_TAG}>`;

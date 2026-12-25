@@ -1013,6 +1013,7 @@ export interface ProviderAdapterSessionRuntime {
    * arrive as references the agent reads with a tool.
    */
   readonly prefersMessageReferences?: boolean;
+  readonly skillNames?: (cwd: string | null) => Effect.Effect<ReadonlySet<string> | undefined>;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */
@@ -1137,14 +1138,6 @@ export class ProviderAdapter extends Context.Service<
     readonly planSelectionTransition: (
       input: ProviderSelectionTransitionInput,
     ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterError>;
-    /**
-     * True when `steerTurn` on the provider thread's running turn would decline this text, so
-     * promoting it can only run it next. Runs inside a command decision, so it must not do I/O.
-     */
-    readonly needsOwnTurn?: (input: {
-      readonly text: string;
-      readonly providerThreadId: ProviderThreadId;
-    }) => Effect.Effect<boolean>;
     readonly openSession: (
       input: ProviderAdapterOpenSessionInput,
     ) => Effect.Effect<ProviderAdapterSessionRuntime, ProviderAdapterError, Scope.Scope>;

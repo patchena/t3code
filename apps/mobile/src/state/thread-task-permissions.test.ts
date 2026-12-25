@@ -603,6 +603,7 @@ describe("mobile task permissions", () => {
         environmentId: "secondary",
         threadId: "thread",
         text: "/goal clear",
+        dispatchMode: "auto",
         restoreToDraft: false,
         attachments: [],
         modelSelection: state.thread.modelSelection,

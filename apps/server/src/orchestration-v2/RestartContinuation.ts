@@ -7,6 +7,7 @@ import {
   type OrchestrationV2Run,
   type RunId,
   type ThreadId,
+  runIsMaintenance,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,7 +19,6 @@ import type {
 } from "./ProjectionStore.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
-import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,
@@ -28,13 +28,12 @@ import {
   continuationFailedBeforePrompt,
   isAwaitedWork,
   isRestartContinuationSource,
-  cancelledBeforeStart,
   isRestartNoteSource,
-  neverStarted,
   restartCancelledBackgroundWorkNote,
   restartContinuationBlockReason,
   restartContinuationNote,
 } from "./RestartBackgroundNote.ts";
+import { cancelledBeforeStart, neverStarted } from "@t3tools/shared/conversationProviderThread";
 
 const CONTINUE_PROMPT =
   "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
@@ -276,10 +275,10 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     }
     if (yield* restartStopRequested(threads.getThreadRecords, projection.thread, source))
       return yield* skip("stop-requested");
-    const sourceMessage = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
+    const { messages } = yield* threads.getThreadRecords(input.threadId, ["messages"], {
       messageIds: [source.userMessageId],
-    })).messages.find((message) => message.id === source.userMessageId);
-    if (sourceMessage !== undefined && isNativeMaintenanceCommand(sourceMessage))
+    });
+    if (runIsMaintenance(source, { ...projection, messages }))
       return yield* skip("maintenance-command");
     const note = restartContinuationNote(
       source,

@@ -43,8 +43,8 @@ import {
   cancelledTurnItemWork,
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
-  neverStarted,
 } from "./RestartBackgroundNote.ts";
+import { neverStarted } from "@t3tools/shared/conversationProviderThread";
 
 export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRuntimeRecoveryError>()(
   "ProviderRuntimeRecoveryError",

@@ -7,11 +7,13 @@ it("blocks steering for explicit compaction, and for automatic compaction unless
     text: string | undefined,
     attachments: ReadonlyArray<unknown> = [],
     steersDuringCompaction = true,
+    runHasCompletedTurn = false,
   ) =>
     compactionBlocksSteering({
       compactCommandIsActive: false,
       compactionRunning: true,
       steersDuringCompaction,
+      runHasCompletedTurn,
       run: { userMessageId: "user" },
       messages: [
         ...(text === undefined ? [] : [{ id: "user", text, attachments }]),
@@ -27,12 +29,14 @@ it("blocks steering for explicit compaction, and for automatic compaction unless
   }
   expect(during("/compact", [{}])).toBe(false);
   expect(during("Read the code", [], false)).toBe(true);
+  expect(during("/compact", [], true, true)).toBe(false);
 
   expect(
     compactionBlocksSteering({
       compactCommandIsActive: true,
       compactionRunning: false,
       steersDuringCompaction: true,
+      runHasCompletedTurn: false,
       run: undefined,
       messages: undefined,
     }),
@@ -42,6 +46,7 @@ it("blocks steering for explicit compaction, and for automatic compaction unless
       compactCommandIsActive: false,
       compactionRunning: false,
       steersDuringCompaction: false,
+      runHasCompletedTurn: false,
       run: { userMessageId: "user" },
       messages: [{ id: "user", text: "/compact" }],
     }),

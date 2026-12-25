@@ -51,6 +51,7 @@ function dispatchProjection(
             },
           ],
     messages: [{ id: userMessageId, text: "first", attachments: [] }],
+    attempts: [{ id: activeAttemptId, runId: activeRunId }],
     providerThreads:
       sessionCapabilities === undefined ? [] : [{ id: providerThreadId, providerSessionId }],
     providerSessions:

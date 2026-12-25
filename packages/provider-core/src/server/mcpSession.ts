@@ -6,7 +6,7 @@ import type {
   ResolvedMcpServer,
   ThreadId,
 } from "@t3tools/contracts";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
 
 /**
  * Sent by MCP clients that cannot defer tools themselves. `"deferred"` lists a core set plus
@@ -56,6 +56,8 @@ export const EMPTY_MCP_PROVIDER_SESSION_TOOLS: McpProviderSessionTools = {
   fingerprint: "",
 };
 
+export type QueuedWork = "goal-change" | "message" | "other";
+
 export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -68,8 +70,9 @@ export interface McpProviderSessionConfig {
   readonly browserToolsAvailable: boolean;
   readonly capabilities?: ReadonlySet<string>;
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
-  /** True while a delegated task this thread started will wake it with its result. */
-  readonly hasPendingWake?: Effect.Effect<boolean>;
+  /** True while a delegated task this thread started will wake it with its result; undefined when unknown. */
+  readonly hasPendingWake?: Effect.Effect<boolean | undefined>;
+  readonly queuedWork?: Effect.Effect<QueuedWork | undefined>;
   /** Recheck gateway routes before deciding whether a live process can serve this turn. */
   readonly refreshGatewayTools?: (
     thread: OrchestrationV2AppThread,
@@ -85,6 +88,23 @@ export interface McpProviderSessionConfig {
    */
   readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
 }
+
+export const goalPauseReason = Effect.fnUntraced(function* (
+  session: McpProviderSessionConfig | undefined,
+) {
+  const queued = session?.queuedWork === undefined ? undefined : yield* session.queuedWork;
+  if (queued === "goal-change" || queued === "message") return queued;
+  return session?.hasPendingWake !== undefined && (yield* session.hasPendingWake) === true
+    ? ("wake" as const)
+    : undefined;
+});
+
+export const goalMayResume = Effect.fnUntraced(function* (
+  session: McpProviderSessionConfig | undefined,
+) {
+  if (session?.queuedWork !== undefined && (yield* session.queuedWork) !== undefined) return false;
+  return session?.hasPendingWake === undefined || (yield* session.hasPendingWake) === false;
+});
 
 export function withAgentDeviceEnvironment(
   base: NodeJS.ProcessEnv,

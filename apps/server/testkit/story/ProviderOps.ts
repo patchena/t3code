@@ -1,6 +1,7 @@
 import type {
   MessageId,
   ModelSelection,
+  OrchestrationV2Actor,
   OrchestrationV2ProviderThread,
   ProviderApprovalDecision,
   ProviderDriverKind,
@@ -41,6 +42,7 @@ interface ResumeTurnCallView extends CallViewBase {
 export interface StartTurnCallView extends CallViewBase {
   readonly runId: RunId;
   readonly messageId: MessageId;
+  readonly createdBy: OrchestrationV2Actor;
   readonly text: string;
   readonly attachments: ReadonlyArray<string>;
   readonly model: string;

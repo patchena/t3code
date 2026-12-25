@@ -1,7 +1,7 @@
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import { queuedRunsInDeliveryOrder, queuedWork } from "./QueuedRunOrder.ts";
 
 const at = (time: string) => DateTime.makeUnsafe(`2026-01-01T${time}Z`);
 const delegatedCompletion = {
@@ -185,5 +185,51 @@ describe("queued run delivery order", () => {
       "run:requeued",
       "run:waiting",
     ]);
+  });
+});
+
+describe("queued work", () => {
+  const goal = { text: "/goal B" };
+  it.each([
+    ["a goal change", [goal], "goal-change"],
+    [
+      "a goal change behind a held message",
+      [{ text: "held", queueHeld: true }, goal],
+      "goal-change",
+    ],
+    ["a goal change behind another message", [{ text: "ahead" }, goal], "message"],
+    [
+      "a scheduled goal change in the thread's session",
+      [{ ...goal, scheduledTaskId: "task" }],
+      "other",
+    ],
+    ["an agent's message", [{ text: "report", createdBy: "agent" }], "other"],
+    [
+      "a user's message behind an agent's",
+      [{ text: "report", createdBy: "agent" }, { text: "stop here" }],
+      "message",
+    ],
+    ["a goal status query", [{ text: "/goal" }], "other"],
+    ["a compaction", [{ text: "/compact" }], "other"],
+    ["a scheduled message", [{ text: "daily", scheduledTaskId: "task" }], "other"],
+    ["only a held message", [{ text: "held", queueHeld: true }], undefined],
+  ])("classifies %s", (_, queue, expected) => {
+    const projection = {
+      messages: queue.map((entry, index) => ({
+        id: `message:${index}`,
+        createdBy: "user",
+        attachments: [],
+        ...entry,
+      })),
+      runs: queue.map((entry, index) => ({
+        id: `run:${index}`,
+        ordinal: index + 1,
+        requestedAt: at("10:00:00"),
+        status: "queued",
+        userMessageId: `message:${index}`,
+        ...entry,
+      })),
+    } as never;
+    expect(queuedWork(projection)).toBe(expected);
   });
 });

@@ -1,5 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import { SKILL_MENTION_PATTERN, skillInstructionsNote } from "@t3tools/shared/composerInlineTokens";
 
 /**
  * Claude expands one skill per message only when `/name` starts the text block.
@@ -23,14 +23,17 @@ export interface ClaudeSkillDispatch {
 export function planClaudeSkillDispatch(
   prompt: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
-  /** Mentions before this offset, such as inline handoff history, stay plain text. */
-  mentionsFrom = 0,
+  options: {
+    /** Mentions before this offset, such as inline handoff history, stay plain text. */
+    readonly mentionsFrom?: number | undefined;
+    readonly userInvoked?: boolean | undefined;
+  } = {},
 ): ClaudeSkillDispatch | undefined {
   const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
     const name = match[2] ?? "";
     const skill = skills.get(name);
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);
-    if (!skill || start < mentionsFrom) return [];
+    if (!skill || start < (options.mentionsFrom ?? 0)) return [];
     return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
   });
   const last = mentions.at(-1);
@@ -45,8 +48,12 @@ export function planClaudeSkillDispatch(
   let cursor = 0;
   for (const mention of mentions) {
     promptWithInlineSlashes += `${prompt.slice(cursor, mention.start)}/${mention.name}`;
-    if (mention.skill.userInvocationOnly === true && !annotated.has(mention.name)) {
-      promptWithInlineSlashes += ` [The user invoked this skill. Follow the instructions at: ${mention.skill.path}]`;
+    if (
+      options.userInvoked === true &&
+      mention.skill.userInvocationOnly === true &&
+      !annotated.has(mention.name)
+    ) {
+      promptWithInlineSlashes += ` ${skillInstructionsNote(mention.skill.path)}`;
       annotated.add(mention.name);
     }
     cursor = mention.end;

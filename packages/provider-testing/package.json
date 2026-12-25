@@ -6,6 +6,7 @@
     "./adapterContract": "./src/adapterContract.ts",
     "./adapterHarness": "./src/adapterHarness.ts",
     "./fakeCli": "./src/fakeCli.ts",
+    "./mcpSession": "./src/mcpSession.ts",
     "./replayGate": "./src/replayGate.ts",
     "./replayTranscript": "./src/replayTranscript.ts",
     "./replayWorkspace": "./src/replayWorkspace.ts",

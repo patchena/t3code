@@ -1,9 +1,14 @@
-import type {
-  MessageId,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
+import {
+  changesThreadGoal,
+  parseGoalCommand,
+  type MessageId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type RunId,
+  isMaintenanceCommand,
 } from "@t3tools/contracts";
+import type { QueuedWork } from "@t3tools/provider-core/server/mcpSession";
 import * as DateTime from "effect/DateTime";
 
 // Stored queue positions only order runs within one of these lanes; nothing keeps them comparable
@@ -70,4 +75,39 @@ export function queuedRunsInDeliveryOrder(
     ordered.push(next.run);
     next.lane.index += 1;
   }
+}
+
+export function queuedMessageRuns(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+): ReadonlyArray<OrchestrationV2Run> {
+  return queuedRunsInDeliveryOrder(projection).filter(
+    (run) => !isAutomaticCompletionRun(projection, run),
+  );
+}
+
+export function indexAfterGoalChanges(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  exceptRunId?: RunId,
+): number {
+  const runs = queuedMessageRuns(projection).filter((run) => run.id !== exceptRunId);
+  return runs.findLastIndex((run) => changesThreadGoal(projection.messages, run)) + 1;
+}
+
+export function queuedWork(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+): QueuedWork | undefined {
+  const ready = (run: OrchestrationV2Run) => run.queueHeld !== true;
+  const messageRuns = queuedMessageRuns(projection).filter(ready);
+  if (changesThreadGoal(projection.messages, messageRuns[0])) return "goal-change";
+  const userMessageWaits = messageRuns.some((run) => {
+    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    return (
+      message?.createdBy === "user" &&
+      message.scheduledTaskId === undefined &&
+      parseGoalCommand(message)?.type !== "show" &&
+      !isMaintenanceCommand(message)
+    );
+  });
+  if (userMessageWaits) return "message";
+  return projection.runs.some((run) => run.status === "queued" && ready(run)) ? "other" : undefined;
 }

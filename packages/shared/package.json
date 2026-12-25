@@ -107,6 +107,7 @@
     "./triagePrompt": "./src/triagePrompt.ts",
     "./pullRequestComposerTrigger": "./src/pullRequestComposerTrigger.ts",
     "./composerInlineTokens": "./src/composerInlineTokens.ts",
+    "./conversationProviderThread": "./src/conversationProviderThread.ts",
     "./assistantCitations": "./src/assistantCitations.ts",
     "./promptLinks": "./src/promptLinks.ts",
     "./threadLinks": "./src/threadLinks.ts",

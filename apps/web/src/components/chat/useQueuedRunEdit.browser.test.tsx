@@ -93,7 +93,8 @@ vi.mock("../../state/threads", async () => {
             projection: {
               thread: { id: ref.threadId, activeProviderThreadId: null },
               runs,
-              messages: [],
+              // Stays at the text before the edit: the save's reply can arrive before its event.
+              messages: [{ id: "message-1", text: "/compact", attachments: [] }],
               turnItems: [],
               providerThreads: [],
               providerSessions: [
@@ -380,7 +381,7 @@ describe("useQueuedRunEdit", () => {
       const activeRun = RunId.make("run-active");
       appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
         { id: activeRun, status: "running", activeAttemptId: "attempt-1" },
-        { id: RUN, status: "queued" },
+        { id: RUN, status: "queued", userMessageId: MessageId.make("message-1") },
       ]);
       await using _screen = await render(view(THREAD_A, "queued", hook));
       await beginChangedEdit(hook);

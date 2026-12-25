@@ -988,7 +988,6 @@ function ThreadDetailBody(
           driver: props.serverConfig?.providers.find(
             (provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId,
           )?.driver,
-          busy: props.activeThreadBusy,
         })
       : null;
   const goalActionsDisabled = !props.canOperateThread || goalCommandPending;

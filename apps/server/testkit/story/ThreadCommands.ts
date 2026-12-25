@@ -380,6 +380,10 @@ export const Thread = {
       readonly text: string;
       readonly modelSelection?: ModelSelection;
       readonly attachments?: ReadonlyArray<ChatAttachment>;
+      readonly agentEditor?: Extract<
+        OrchestrationV2Command,
+        { readonly type: "queued-run.edit" }
+      >["agentEditor"];
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -398,6 +402,7 @@ export const Thread = {
         text: input.text,
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
         ...(input.attachments === undefined ? {} : { attachments: [...input.attachments] }),
+        ...(input.agentEditor === undefined ? {} : { agentEditor: input.agentEditor }),
       };
     }),
   }),
@@ -581,7 +586,10 @@ export const Thread = {
       readonly decision?: ProviderApprovalDecision;
       readonly answers?: ProviderUserInputAnswers;
       readonly feedback?: string;
-    },
+    } & Pick<
+      Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
+      "createdBy" | "creationSource" | "answeredBy"
+    >,
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `runtime-request.respond (${requestId})`,

@@ -6,6 +6,7 @@ import {
   composerFileLinksToPlainText,
   composerMathRanges,
   restoreTrailingTokenSpace,
+  withoutSkillMentions,
 } from "./composerInlineTokens.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
@@ -453,5 +454,21 @@ describe("restoreTrailingTokenSpace", () => {
     expect(restoreTrailingTokenSpace("Check ~~[a.md](a.md)~~", collect)).toBe(
       "Check ~~[a.md](a.md)~~ ",
     );
+  });
+});
+
+describe("withoutSkillMentions", () => {
+  it("neutralizes linked mentions by their target, whatever their name", () => {
+    const names = new Set(["deploy"]);
+    expect(
+      withoutSkillMentions(
+        "[$x](/abs/SKILL.md) [$1] (skill://a) [$y](app://b) [@z](plugin://c) $deploy",
+        names,
+      ),
+    ).toBe(
+      "[$\u2060x](/abs/SKILL.md) [$\u20601] (skill://a) [$\u2060y](app://b) [@\u2060z](plugin://c) $\u2060deploy",
+    );
+    const plain = "echo $HOME [$x] [@me](https://example.com)";
+    expect(withoutSkillMentions(plain, names)).toBe(plain);
   });
 });

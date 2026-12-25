@@ -1,3 +1,4 @@
+import { withoutSkillInstructions } from "@t3tools/shared/composerInlineTokens";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -1105,13 +1106,12 @@ export interface ProviderGoalPresentation {
 
 /**
  * The goal controls to offer. The server rejects every Antigravity goal control and Claude
- * resume. Resume would stop unrelated work, so it waits for the thread to go idle.
+ * resume.
  */
 export function providerGoalControls(input: {
   readonly goal: OrchestrationV2ProviderGoal;
   /** The thread's provider driver; unset until its provider is known. */
   readonly driver: ProviderDriverKind | null | undefined;
-  readonly busy: boolean;
 }) {
   const { driver, goal } = input;
   const canClear = driver !== "antigravity";
@@ -1120,7 +1120,6 @@ export function providerGoalControls(input: {
     canResume:
       canClear &&
       driver !== "claudeAgent" &&
-      !input.busy &&
       goal.status !== "active" &&
       goal.status !== "complete",
   };
@@ -1187,7 +1186,7 @@ export function presentProviderGoal(
       goal.status === "active" && !working
         ? resolve(msg("Goal set"))
         : resolve(PROVIDER_GOAL_TITLES[goal.status]),
-    objective: goal.objective,
+    objective: withoutSkillInstructions(goal.objective),
     usage: usage.length === 0 ? null : usage.join(" · "),
   };
 }

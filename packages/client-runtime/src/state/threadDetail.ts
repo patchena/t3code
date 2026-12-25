@@ -151,7 +151,8 @@ function queueWorkflowStatesEqual(
     left.queuedRuns.every(
       (queued, index) =>
         queued.run === right.queuedRuns[index]!.run &&
-        queued.stopBlocksPromotion === right.queuedRuns[index]!.stopBlocksPromotion &&
+        queued.promotionBlocked === right.queuedRuns[index]!.promotionBlocked &&
+        queued.promotionMovesFirst === right.queuedRuns[index]!.promotionMovesFirst &&
         queued.message === right.queuedRuns[index]!.message,
     )
   );
@@ -579,7 +580,13 @@ export function makeTimelineVisibleTurnItemsSelector() {
 export function makeQueueWorkflowSelector() {
   let previous: Pick<
     OrchestrationV2ThreadProjection,
-    "thread" | "runs" | "messages" | "providerThreads" | "providerSessions" | "providerTurns"
+    | "thread"
+    | "runs"
+    | "attempts"
+    | "messages"
+    | "providerThreads"
+    | "providerSessions"
+    | "providerTurns"
   > | null = null;
   let previousStopRequested = false;
   let previousStructure: EnvironmentThreadStructure | null = null;
@@ -604,6 +611,7 @@ export function makeQueueWorkflowSelector() {
       stopRequested !== previousStopRequested ||
       projection.thread !== previous.thread ||
       projection.runs !== previous.runs ||
+      projection.attempts !== previous.attempts ||
       projection.providerThreads !== previous.providerThreads ||
       projection.providerSessions !== previous.providerSessions ||
       projection.providerTurns !== previous.providerTurns ||
@@ -613,9 +621,17 @@ export function makeQueueWorkflowSelector() {
     ) {
       const next = deriveThreadQueueWorkflowState(projection);
       if (value === null || !queueWorkflowStatesEqual(value, next)) value = next;
-      const { thread, runs, messages, providerThreads, providerSessions, providerTurns } =
+      const { thread, runs, attempts, messages, providerThreads, providerSessions, providerTurns } =
         projection;
-      previous = { thread, runs, messages, providerThreads, providerSessions, providerTurns };
+      previous = {
+        thread,
+        runs,
+        attempts,
+        messages,
+        providerThreads,
+        providerSessions,
+        providerTurns,
+      };
       previousStopRequested = stopRequested;
     } else if (projection.messages !== previous.messages) {
       // Keep the latest messages reference so consecutive streamed replacements stay linked.

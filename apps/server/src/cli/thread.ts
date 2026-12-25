@@ -21,6 +21,7 @@ import {
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadStatus,
   type OrchestratorMcpThreadTimelineItem,
+  isMaintenanceCommand,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
@@ -41,7 +42,6 @@ import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
-import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
@@ -947,7 +947,7 @@ const launchTitle = (title: Option.Option<string>, message: string) =>
     onSome: (title) => ({ title, generateTitle: false }),
     onNone: () => ({
       title: titleFromMessage(message),
-      generateTitle: isNativeMaintenanceCommand({ text: message, attachments: [] }),
+      generateTitle: isMaintenanceCommand({ text: message, attachments: [] }),
     }),
   });
 
