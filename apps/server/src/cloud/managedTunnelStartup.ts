@@ -4,11 +4,16 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 
 import type { CloudManagedEndpointRecoveryRequest } from "./ManagedEndpointRuntime.ts";
-import { isRelayUnavailable, relayRetryAfterMillis } from "./relayResponse.ts";
+import {
+  isRelayTransportFailure,
+  isRelayUnavailable,
+  relayRetryAfterMillis,
+} from "./relayResponse.ts";
 
 // Relinking revoked environments is the user's choice; startup takes no action.
 export type ManagedTunnelRegistrationResult =
@@ -133,13 +138,28 @@ export const retryDesiredLinkReconcile = <A, E, R>(
 // turn into a fleet-wide request storm.
 const MANAGED_TUNNEL_RECOVERY_COOLDOWN = Duration.minutes(2);
 
-// Retries inside one recovery, while the relay keeps failing, stay at least a
-// cooldown apart. They do not grow the cooldown: only a new request does.
-const managedTunnelRecoveryRetrySchedule = relayRetrySchedule.pipe(
-  Schedule.modifyDelay(({ duration }) =>
-    Effect.succeed(Duration.max(duration, MANAGED_TUNNEL_RECOVERY_COOLDOWN)),
-  ),
-);
+// Retries inside one recovery wait at least a cooldown and do not grow it: only a
+// new request does. A rejection proves the network is back, so it ends the wait after a
+// transport failure, but never two waits in a row: rejections must not drive the retry rate.
+const managedTunnelRecoveryRetrySchedule = (nextRejection: Effect.Effect<void> = Effect.never) => {
+  let wokenEarly = false;
+  return relayRetrySchedule.pipe(
+    Schedule.modifyDelay(({ duration, input }) => {
+      const delay = Duration.max(duration, MANAGED_TUNNEL_RECOVERY_COOLDOWN);
+      if (wokenEarly || !isRelayTransportFailure(input)) {
+        wokenEarly = false;
+        return Effect.succeed(delay);
+      }
+      return nextRejection.pipe(
+        Effect.timeoutOption(delay),
+        Effect.map((rejection) => {
+          wokenEarly = Option.isSome(rejection);
+          return Duration.zero;
+        }),
+      );
+    }),
+  );
+};
 const MANAGED_TUNNEL_RECOVERY_MAX_COOLDOWN = Duration.minutes(30);
 // A recovery that fixed the tunnel stops the runtime asking for another, so a
 // request this long after the cooldown means the previous one worked.
@@ -248,7 +268,7 @@ export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")
                 return options.recover(config, { onRelayRequest }).pipe(
                   Effect.retry({
                     while: options.isRetryable,
-                    schedule: managedTunnelRecoveryRetrySchedule,
+                    schedule: managedTunnelRecoveryRetrySchedule(request?.nextRejection),
                   }),
                   Effect.onExit((exit) =>
                     Exit.isSuccess(exit) && !exit.value && !contactedRelay

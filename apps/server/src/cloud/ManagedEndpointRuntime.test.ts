@@ -25,6 +25,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as RelayClient from "@t3tools/shared/relayClient";
 
@@ -32,6 +34,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import { makeManagedTunnelRecovery } from "./managedTunnelStartup.ts";
+import { RelayRequestError, relayRequestError } from "./relayResponse.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as RelayClientLedger from "./RelayClientLedger.ts";
 
@@ -190,6 +193,16 @@ describe("CloudManagedEndpointRuntime", () => {
     expect(
       ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
         '2026-06-17T02:00:00Z ERR Failed to serve tunnel connection error="Unauthorized: Tunnel not found" connIndex=0',
+      ),
+    ).toBe(false);
+    expect(
+      ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
+        '2026-12-26T07:17:41Z WRN Bootstrap request failed; retrying error="/v1/bootstrap returned HTTP 401"',
+      ),
+    ).toBe(true);
+    expect(
+      ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
+        '2026-12-26T07:17:41Z WRN Bootstrap request failed; retrying error="/v1/bootstrap returned HTTP 503"',
       ),
     ).toBe(false);
   });
@@ -862,6 +875,75 @@ describe("CloudManagedEndpointRuntime", () => {
       expect(calls).toBe(6);
       yield* TestClock.adjust(Duration.seconds(1));
       expect(calls).toBe(7);
+    }),
+  );
+
+  it.effect("retries an offline recovery once the edge rejects the tunnel, without looping", () =>
+    Effect.gen(function* () {
+      const bootstrapRejections =
+        '2026-12-26T07:17:41Z WRN Bootstrap request failed; retrying error="/v1/bootstrap returned HTTP 401"\n'.repeat(
+          4,
+        );
+      const offline = relayRequestError(
+        new HttpClientError.HttpClientError({
+          reason: new HttpClientError.TransportError({
+            request: HttpClientRequest.post("https://relay.example.test/tunnel"),
+          }),
+        }),
+      );
+      const overloaded = new RelayRequestError({
+        rejection: "unavailable",
+        description: "overloaded",
+        retryAfterMillis: 600_000,
+      });
+      let failure = offline;
+      let calls = 0;
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+      yield* runtime.applyConfig(tunnelConfig);
+      const recover = yield* makeManagedTunnelRecovery({
+        recover: () =>
+          Effect.suspend(() => {
+            calls += 1;
+            return Effect.fail(failure);
+          }),
+        isRetryable: () => true,
+      });
+      yield* runtime.recoveryRequests.pipe(
+        Stream.runForEach((request) => recover(request.config, request)),
+        Effect.forkChild,
+      );
+      const reject = fixture
+        .observe(runtime, 0, bootstrapRejections)
+        .pipe(Effect.andThen(TestClock.adjust(Duration.seconds(1))));
+
+      yield* runtime.requestRecovery(tunnelConfig);
+      yield* TestClock.adjust(Duration.seconds(1));
+      expect(calls).toBe(1);
+      yield* reject;
+      expect(calls).toBe(2);
+
+      // The early retry failed too, so further rejections wait out the backoff.
+      yield* reject;
+      yield* reject;
+      yield* TestClock.adjust(Duration.seconds(110));
+      expect(calls).toBe(2);
+      yield* TestClock.adjust(Duration.seconds(10));
+      expect(calls).toBe(3);
+
+      // Once the relay answers, its Retry-After holds whatever the edge says.
+      failure = overloaded;
+      yield* reject;
+      expect(calls).toBe(4);
+      yield* TestClock.adjust(Duration.minutes(2));
+      yield* reject;
+      yield* TestClock.adjust(Duration.minutes(7));
+      expect(calls).toBe(4);
+      yield* TestClock.adjust(Duration.minutes(1));
+      expect(calls).toBe(5);
+      // The wait before this one ran in full, so only the relay's answer holds this one.
+      yield* reject;
+      expect(calls).toBe(5);
     }),
   );
 

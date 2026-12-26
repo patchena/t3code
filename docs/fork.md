@@ -41,6 +41,14 @@ Code: `apps/web/src/components/sidebar/SidebarThreadRow.tsx` (`statusRing`).
 
 Code: `apps/server/src/orchestration-v2/Orchestrator.ts` (`goalAppliesDuringRun`), `apps/server/src/orchestration-v2/QueuedRunOrder.ts`, `apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts`, `apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts`, `packages/provider-opencode/src/server/v2/adapter.ts`, `packages/provider-core/src/server/mcpSession.ts` (`goalPauseReason`), `packages/shared/src/conversationProviderThread.ts` (`goalCommandFitsRun`), `packages/shared/src/composerInlineTokens.ts` (`withoutSkillMentions`), `apps/server/src/provider/skillMentions.ts`, `packages/client-runtime/src/state/threadWorkflows.ts`. User docs: [composer.md](user/composer.md#goals).
 
+## T3 Connect recovery after an offline phase
+
+- A cloudflared bootstrap request answered with HTTP 401 counts as a tunnel rejection. Bootstrap timeouts and other HTTP statuses do not. Four rejections request a recovery.
+- A rejection ends the retry wait of a running recovery when the previous attempt failed in transport. The wait after an early retry always runs in full.
+- After a relay answer or a relay timeout, `Retry-After` and backoff apply in full.
+
+Code: `apps/server/src/cloud/ManagedEndpointRuntime.ts` (`isRejectedRelayClientTunnelOutput`, `offerRecovery`), `apps/server/src/cloud/managedTunnelStartup.ts` (`managedTunnelRecoveryRetrySchedule`), `apps/server/src/cloud/relayResponse.ts` (`isRelayTransportFailure`).
+
 ## Telemetry disabled
 
 Product analytics, OpenTelemetry export (server and desktop), and relay client tracing are turned off unconditionally.

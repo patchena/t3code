@@ -73,7 +73,7 @@ export interface CloudManagedEndpointRecoveryRequest {
   readonly config: RelayManagedEndpointRuntimeConfig;
   /** The edge rejected the tunnel itself, so recovery can replace it instead of retrying a local failure. */
   readonly tunnelRejected: boolean;
-  /** Wakes a long cooldown if the edge rejects the tunnel while this request is waiting. */
+  /** Completes at the first rejection after it is awaited, to cut a recovery wait short. */
   readonly nextRejection: Effect.Effect<void>;
 }
 
@@ -208,13 +208,15 @@ function classifyRelayClientOutput(
   return /\bINF\b.*\bUnregistered tunnel connection\b/u.test(line) ? "unregistered" : "debug";
 }
 
-/** Edge rejection wording varies; any Unauthorized registration error counts. */
+/** Edge rejection wording varies; any Unauthorized registration error or bootstrap 401 counts. */
 export function isRejectedRelayClientTunnelOutput(line: string): boolean {
   return (
-    /\bRegister tunnel error from server side\b/iu.test(line) &&
-    /error="(?:Unauthorized:[^"]*|Failed to get tunnel|Tunnel not found|Record for tunnel not found|Invalid tunnel secret)"/iu.test(
-      line,
-    )
+    (/\bRegister tunnel error from server side\b/iu.test(line) &&
+      /error="(?:Unauthorized:[^"]*|Failed to get tunnel|Tunnel not found|Record for tunnel not found|Invalid tunnel secret)"/iu.test(
+        line,
+      )) ||
+    (/\bBootstrap request failed\b/iu.test(line) &&
+      /error="\/v1\/bootstrap returned HTTP 401"/iu.test(line))
   );
 }
 
@@ -286,10 +288,8 @@ export const make = Effect.gen(function* () {
   let pending: CloudManagedEndpointRecoveryRequest | undefined;
   const offerRecovery = (config: RelayManagedEndpointRuntimeConfig, rejected = false) =>
     Effect.sync(() => {
-      if (rejected) {
-        Deferred.doneUnsafe(nextRejection, Effect.void);
-        nextRejection = Deferred.makeUnsafe<void>();
-      }
+      const rejection = nextRejection;
+      if (rejected) nextRejection = Deferred.makeUnsafe<void>();
       // An exit or watchdog can replace the queued rejection before the consumer catches up.
       pending = {
         config,
@@ -297,9 +297,10 @@ export const make = Effect.gen(function* () {
           rejected ||
           (pending?.tunnelRejected === true &&
             runtimeConfigKey(pending.config) === runtimeConfigKey(config)),
-        nextRejection: Deferred.await(nextRejection),
+        nextRejection: Effect.suspend(() => Deferred.await(nextRejection)),
       };
       Queue.offerUnsafe(recoveryRequests, pending);
+      if (rejected) Deferred.doneUnsafe(rejection, Effect.void);
     });
   const tunnelConnections = yield* Queue.sliding<void>(1);
   const readinessChanges = yield* Queue.sliding<void>(1);

@@ -15,6 +15,7 @@ export class RelayRequestError extends Schema.TaggedError<RelayRequestError>()(
     description: Schema.String,
     /** How long the relay asked callers to wait (`Retry-After`) before retrying. */
     retryAfterMillis: Schema.optionalKey(Schema.Number),
+    transportFailed: Schema.optionalKey(Schema.Boolean),
   },
 ) {
   override get message(): string {
@@ -30,6 +31,8 @@ export function relayRequestError(cause: unknown): RelayRequestError {
     : new RelayRequestError({
         rejection: "unavailable",
         description: `Could not complete the T3 Connect relay request. ${relayFailureReason(cause)} Check this machine's network connection and relay availability, then retry.`,
+        transportFailed:
+          HttpClientError.isHttpClientError(cause) && cause.reason._tag === "TransportError",
       });
 }
 
@@ -46,6 +49,9 @@ export const shouldRetryRelayRequest = (error: unknown): boolean =>
 /** The relay answered and asked to be retried later; nothing local is wrong. */
 export const isRelayUnavailable = (error: unknown): boolean =>
   isRelayRequestError(error) && error.rejection === "unavailable";
+
+export const isRelayTransportFailure = (error: unknown): boolean =>
+  isRelayRequestError(error) && error.transportFailed === true;
 
 // Retry-After is either delay-seconds or an HTTP date (RFC 9110 §10.2.3).
 const MAX_RELAY_RETRY_AFTER_MILLIS = 15 * 60 * 1000;
