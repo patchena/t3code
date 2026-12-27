@@ -1302,16 +1302,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
   };
 
-  const statusRing =
-    variant !== "outline" && topStatus ? (
-      <span
-        aria-hidden
-        className={cn(
-          "pointer-events-none absolute inset-0 rounded-[inherit] inset-ring inset-ring-current/45 group-any-hover/sidebar-row:inset-ring-current/85",
-          topStatus.className,
-        )}
-      />
-    ) : null;
+  const statusRing = topStatus ? (
+    <span
+      aria-hidden
+      className={cn(
+        "pointer-events-none absolute inset-0 rounded-[inherit] inset-ring inset-ring-current/45 group-any-hover/sidebar-row:inset-ring-current/85",
+        topStatus.className,
+      )}
+    />
+  ) : null;
   // A thread dragged on its own can land in another group, so it drops its tint.
   const groupTint =
     variant === "outline" && props.dragInGroup == null ? props.groupTint : undefined;
